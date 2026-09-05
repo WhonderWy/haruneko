@@ -58,5 +58,6 @@ export namespace Channels {
      */
     export enum RemoteProcedureCallContract {
         LoadMediaContainerFromURL = 'RemoteProcedureCallContract::LoadMediaContainerFromURL',
+        OpenPath = 'RemoteProcedureCallContract::OpenPath',
     };
 }

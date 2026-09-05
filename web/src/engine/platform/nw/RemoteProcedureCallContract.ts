@@ -17,4 +17,8 @@ export default class RemoteProcedureCallContract implements IRemoteProcedureCall
             console.warn(error);
         }
     }
+
+    public async OpenPath(path: string, ...segments: string[]): Promise<void> {
+        await this.ipc.Send(Channels.RemoteProcedureCallContract.OpenPath, path, ...segments);
+    }
 }

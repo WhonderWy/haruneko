@@ -38,8 +38,11 @@
     import { Store as UI } from '../stores/Stores.svelte';
     import { DownloadTask, Status } from '../../../engine/DownloadTask';
     import { Key as GlobalKey } from '../../../engine/SettingsGlobal';
-    import type { Directory } from '../../../engine/SettingsManager';
+    import { MangaExportFormat } from '../../../engine/exporters/MangaExporterRegistry';
+    import { SanitizeFileName } from '../../../engine/StorageController';
+    import type { Check, Choice, Directory } from '../../../engine/SettingsManager';
     import { GlobalSettings } from '../stores/Settings.svelte';
+    import { CreateRemoteProcedureCallContract } from '../../../engine/platform/RemoteProcedureCallContract';
     
     import { Tags, type Tag } from '../../../engine/Tags';
     const availableLanguageTags = Tags.Language.toArray();
@@ -117,7 +120,25 @@
         await window.HakuNeko.DownloadManager.Dequeue(task)
     }
 
-    // TODO: download complete button should open file explorer
+    async function openDownloadDirectory() {
+        const settings = HakuNeko.SettingsManager.OpenScope();
+        const directory = settings.Get<Directory>(GlobalKey.MediaDirectory).Value as FileSystemDirectoryHandle & { path?: string };
+        if(!directory?.path) {
+            alert('The download directory path is unavailable in this runtime.');
+            return;
+        }
+        const segments = [];
+        if(settings.Get<Check>(GlobalKey.UseWebsiteSubDirectory).Value && item.Parent?.Parent) {
+            segments.push(SanitizeFileName(item.Parent.Parent.Title));
+        }
+        if(item.Parent) {
+            segments.push(SanitizeFileName(item.Parent.Title));
+        }
+        if(settings.Get<Choice>(GlobalKey.MangaExportFormat).Value === MangaExportFormat.RAWs) {
+            segments.push(SanitizeFileName(item.Title));
+        }
+        await CreateRemoteProcedureCallContract().OpenPath(directory.path, ...segments);
+    }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -204,7 +225,7 @@
             tooltipPosition="right"
             tooltipAlignment="end"
             iconDescription="Download complete"
-            onclick={() => alert('Download complete. TODO: open folder using system explorer')}
+            onclick={openDownloadDirectory}
         >
             <FolderOpen fill="var(--cds-support-warning)" />
         </Button>
