@@ -18,6 +18,7 @@ export class IPC {
     Send(channel: Channels.RemoteBrowserWindowController.OnDomReady, windowID: number): void;
     Send(channel: Channels.RemoteBrowserWindowController.OnBeforeNavigate, windowID: number, url: string, isMainFrame: boolean, isSameDocument: boolean): void;
     Send(channel: Channels.RemoteProcedureCallContract.LoadMediaContainerFromURL, url: string): void;
+    Send(channel: Channels.RemoteProcedureCallContract.OpenPath, path: string, ...segments: string[]): void;
 
     /**
      * Send a message to the _Render_ process handled by `IPC.On(channel, callback)`.

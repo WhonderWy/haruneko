@@ -1,4 +1,5 @@
 import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import type { Contract } from '../../../src/rpc/Contract';
 import { type IPC, Channels } from './InterProcessCommunication';
 
@@ -39,5 +40,9 @@ export class RemoteProcedureCallContract implements Contract {
 
     public async LoadMediaContainerFromURL(url: string): Promise<void> {
         return this.ipc.Send(Channels.RemoteProcedureCallContract.LoadMediaContainerFromURL, url);
+    }
+
+    public async OpenPath(rootPath: string, ...segments: string[]): Promise<void> {
+        nw.Shell.openItem(path.join(rootPath, ...segments));
     }
 }

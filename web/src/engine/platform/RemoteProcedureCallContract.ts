@@ -5,10 +5,13 @@ import ElectronRemoteProcedureCallContract from './electron/RemoteProcedureCallC
 
 export interface IRemoteProcedureCallContract {
     LoadMediaContainerFromURL(url: string): Promise<void>;
+    OpenPath(path: string, ...segments: string[]): Promise<void>;
 }
 
+let instance: IRemoteProcedureCallContract;
+
 export function CreateRemoteProcedureCallContract(): IRemoteProcedureCallContract {
-    return new PlatformInstanceActivator<IRemoteProcedureCallContract>()
+    return instance ??= new PlatformInstanceActivator<IRemoteProcedureCallContract>()
         .Configure(Runtime.NodeWebkit, () => new NodeWebkitRemoteProcedureCallContract())
         .Configure(Runtime.Electron, () => new ElectronRemoteProcedureCallContract())
         .Create();

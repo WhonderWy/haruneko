@@ -1,6 +1,6 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { app, session, type WebContents } from 'electron';
+import { app, session, shell, type WebContents } from 'electron';
 import type { Contract } from '../../../src/rpc/Contract';
 import type { IPC } from './InterProcessCommunication';
 import { Channels } from './InterProcessCommunicationChannels';
@@ -40,5 +40,12 @@ export class RemoteProcedureCallContract implements Contract {
 
     public async LoadMediaContainerFromURL(url: string) {
         return this.ipc.Send(Channels.RemoteProcedureCallContract.LoadMediaContainerFromURL, url);
+    }
+
+    public async OpenPath(rootPath: string, ...segments: string[]): Promise<void> {
+        const error = await shell.openPath(path.join(rootPath, ...segments));
+        if(error) {
+            throw new Error(error);
+        }
     }
 }
