@@ -319,6 +319,8 @@ export enum EngineResourceKey {
     Settings_Global_RPCPortInfo = 'Settings_Global_RPCPortInfo',
     Settings_Global_RPCSecret = 'Settings_Global_RPCSecret',
     Settings_Global_RPCSecretInfo = 'Settings_Global_RPCSecretInfo',
+    Settings_Global_RetryCooldownDays = 'Settings_Global_RetryCooldownDays',
+    Settings_Global_RetryCooldownDaysInfo = 'Settings_Global_RetryCooldownDaysInfo',
 
     Settings_FeatureFlags_Label = 'Settings_FeatureFlags_Label',
     Settings_FeatureFlags_Description = 'Settings_FeatureFlags_Description',

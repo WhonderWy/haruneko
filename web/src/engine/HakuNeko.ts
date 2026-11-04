@@ -33,7 +33,7 @@ export class HakuNeko {
         this.#pluginController = new PluginController(this.#storageController, this.#settingsManager);
         this.#bookmarkPlugin = new BookmarkPlugin(this.#storageController, this.#pluginController, new InteractiveFileContentProvider());
         this.#itemflagManager = new ItemflagManager(this.#storageController);
-        this.#downloadManager = new DownloadManager(this.#storageController);
+        this.#downloadManager = new DownloadManager(this.#storageController, this.#settingsManager);
         SetupFetchProvider(this.#featureFlags);
     }
 
