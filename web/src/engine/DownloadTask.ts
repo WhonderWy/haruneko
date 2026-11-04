@@ -89,6 +89,15 @@ export class DownloadTask {
             await this.storageController.RemoveTemporary(...resourcemap.values());
             this.UpdateProgress(resourcemap.size);
             this.status.Value = this.errors.Value.length > 0 ? Status.Failed : Status.Completed;
+            // keep track of failed downloads to prevent batch retries within the configured cooldown window, manual retries bypass this state
+            const downloadManager = (globalThis as any).HakuNeko?.DownloadManager;
+            if( downloadManager ) {
+                if( this.status.Value === Status.Failed ) {
+                    downloadManager.recordDownloadFailure( this );
+                } else {
+                    downloadManager.clearDownloadFailure( this );
+                }
+            }
             this.Abort = this.DisabledAbort;
         }
     }

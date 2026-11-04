@@ -20,6 +20,7 @@ export const enum Key {
     CheckNewContent = 'check-new-content',
     CheckNewContentPeriod = 'check-new-content-period',
     NotifyNewContent = 'notify-new-content',
+    RetryCooldownDays = 'retry-cooldown-days',
     RPCEnabled = 'RPCEnabled',
     RPCPort = 'RPCPort',
     RPCSecret = 'RPCSecret',
@@ -124,6 +125,12 @@ export async function Initialize(settingsManager: SettingsManager, frontends: IF
             R.Settings_Global_RPCSecret,
             R.Settings_Global_RPCSecretInfo,
             'Connection#Secret'
+        ),
+        new Numeric(
+            Key.RetryCooldownDays,
+            R.Settings_Global_RetryCooldownDays,
+            R.Settings_Global_RetryCooldownDaysInfo,
+            7, 1, 365
         ),
     );
 }
