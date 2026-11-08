@@ -40,7 +40,7 @@
     import { Key as GlobalKey } from '../../../engine/SettingsGlobal';
     import { MangaExportFormat } from '../../../engine/exporters/MangaExporterRegistry';
     import { SanitizeFileName } from '../../../engine/StorageController';
-    import type { Check, Choice, Directory } from '../../../engine/SettingsManager';
+    import type { Check, Choice, Directory, DirectoryPath } from '../../../engine/SettingsManager';
     import { GlobalSettings } from '../stores/Settings.svelte';
     import { CreateRemoteProcedureCallContract } from '../../../engine/platform/RemoteProcedureCallContract';
     
@@ -122,8 +122,19 @@
 
     async function openDownloadDirectory() {
         const settings = HakuNeko.SettingsManager.OpenScope();
-        const directory = settings.Get<Directory>(GlobalKey.MediaDirectory).Value as FileSystemDirectoryHandle & { path?: string };
-        if(!directory?.path) {
+        // Use path string setting as primary source (survives serialization)
+        const pathSetting = settings.Get<DirectoryPath>(GlobalKey.MediaDirectoryPath);
+        let directoryPath = pathSetting.Value;
+        
+        // Fallback: try to get path from handle
+        if(!directoryPath) {
+            const directory = settings.Get<Directory>(GlobalKey.MediaDirectory).Value as FileSystemDirectoryHandle & { path?: string };
+            if(directory?.path) {
+                directoryPath = directory.path;
+            }
+        }
+        
+        if(!directoryPath) {
             alert('The download directory path is unavailable in this runtime.');
             return;
         }
@@ -134,10 +145,17 @@
         if(item.Parent) {
             segments.push(SanitizeFileName(item.Parent.Title));
         }
-        if(settings.Get<Choice>(GlobalKey.MangaExportFormat).Value === MangaExportFormat.RAWs) {
-            segments.push(SanitizeFileName(item.Title));
+        const format = settings.Get<Choice>(GlobalKey.MangaExportFormat).Value;
+        let fileName = SanitizeFileName(item.Title);
+        if(format === MangaExportFormat.CBZ) {
+            fileName += '.cbz';
+        } else if(format === MangaExportFormat.PDF) {
+            fileName += '.pdf';
+        } else if(format === MangaExportFormat.EPUB) {
+            fileName += '.epub';
         }
-        await CreateRemoteProcedureCallContract().OpenPath(directory.path, ...segments);
+        segments.push(fileName);
+        await CreateRemoteProcedureCallContract().ShowItemInFolder(directoryPath, ...segments);
     }
 </script>
 
@@ -251,7 +269,7 @@
         iconDescription="View"
         onclick={(event) => onView(event)}
     />
-    <ClickableTile class="title" onclick={(event) => onView(event)}>
+    <ClickableTile class="title" onclick={(event) => onView(event)} ondblclick={openDownloadDirectory}>
         {#if multilang}
             <span class="multilang">
                 {extractUnicodeFlagFromTags(item.Tags.Value)}

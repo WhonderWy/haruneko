@@ -42,7 +42,7 @@ export class RemoteProcedureCallContract implements Contract {
         return this.ipc.Send(Channels.RemoteProcedureCallContract.LoadMediaContainerFromURL, url);
     }
 
-    public async OpenPath(rootPath: string, ...segments: string[]): Promise<void> {
+    public async ShowItemInFolder(rootPath: string, ...segments: string[]): Promise<void> {
         nw.Shell.openItem(path.join(rootPath, ...segments));
     }
 }
