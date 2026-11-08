@@ -122,8 +122,19 @@
 
     async function openDownloadDirectory() {
         const settings = HakuNeko.SettingsManager.OpenScope();
-        const directory = settings.Get<Directory>(GlobalKey.MediaDirectory).Value as FileSystemDirectoryHandle & { path?: string };
-        if(!directory?.path) {
+        // Use path string setting as primary source (survives serialization)
+        const pathSetting = settings.Get<Text>(GlobalKey.MediaDirectoryPath);
+        let directoryPath = pathSetting.Value;
+        
+        // Fallback: try to get path from handle
+        if(!directoryPath) {
+            const directory = settings.Get<Directory>(GlobalKey.MediaDirectory).Value as FileSystemDirectoryHandle & { path?: string };
+            if(directory?.path) {
+                directoryPath = directory.path;
+            }
+        }
+        
+        if(!directoryPath) {
             alert('The download directory path is unavailable in this runtime.');
             return;
         }
@@ -144,7 +155,7 @@
             fileName += '.epub';
         }
         segments.push(fileName);
-        await CreateRemoteProcedureCallContract().ShowItemInFolder(directory.path, ...segments);
+        await CreateRemoteProcedureCallContract().ShowItemInFolder(directoryPath, ...segments);
     }
 </script>
 
