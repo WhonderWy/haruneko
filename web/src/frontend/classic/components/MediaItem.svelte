@@ -258,7 +258,7 @@
         iconDescription="View"
         onclick={(event) => onView(event)}
     />
-    <ClickableTile class="title" onclick={(event) => onView(event)}>
+    <ClickableTile class="title" onclick={(event) => onView(event)} ondblclick={openDownloadDirectory}>
         {#if multilang}
             <span class="multilang">
                 {extractUnicodeFlagFromTags(item.Tags.Value)}
