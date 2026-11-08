@@ -134,10 +134,17 @@
         if(item.Parent) {
             segments.push(SanitizeFileName(item.Parent.Title));
         }
-        if(settings.Get<Choice>(GlobalKey.MangaExportFormat).Value === MangaExportFormat.RAWs) {
-            segments.push(SanitizeFileName(item.Title));
+        const format = settings.Get<Choice>(GlobalKey.MangaExportFormat).Value;
+        let fileName = SanitizeFileName(item.Title);
+        if(format === MangaExportFormat.CBZ) {
+            fileName += '.cbz';
+        } else if(format === MangaExportFormat.PDF) {
+            fileName += '.pdf';
+        } else if(format === MangaExportFormat.EPUB) {
+            fileName += '.epub';
         }
-        await CreateRemoteProcedureCallContract().OpenPath(directory.path, ...segments);
+        segments.push(fileName);
+        await CreateRemoteProcedureCallContract().ShowItemInFolder(directory.path, ...segments);
     }
 </script>
 
