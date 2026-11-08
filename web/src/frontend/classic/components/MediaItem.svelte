@@ -40,7 +40,7 @@
     import { Key as GlobalKey } from '../../../engine/SettingsGlobal';
     import { MangaExportFormat } from '../../../engine/exporters/MangaExporterRegistry';
     import { SanitizeFileName } from '../../../engine/StorageController';
-    import type { Check, Choice, Directory } from '../../../engine/SettingsManager';
+    import type { Check, Choice, Directory, DirectoryPath } from '../../../engine/SettingsManager';
     import { GlobalSettings } from '../stores/Settings.svelte';
     import { CreateRemoteProcedureCallContract } from '../../../engine/platform/RemoteProcedureCallContract';
     
@@ -123,7 +123,7 @@
     async function openDownloadDirectory() {
         const settings = HakuNeko.SettingsManager.OpenScope();
         // Use path string setting as primary source (survives serialization)
-        const pathSetting = settings.Get<Text>(GlobalKey.MediaDirectoryPath);
+        const pathSetting = settings.Get<DirectoryPath>(GlobalKey.MediaDirectoryPath);
         let directoryPath = pathSetting.Value;
         
         // Fallback: try to get path from handle
