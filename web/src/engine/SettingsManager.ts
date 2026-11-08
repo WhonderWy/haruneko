@@ -168,6 +168,13 @@ export class Directory extends Setting<FileSystemDirectoryHandle> {
     }
 }
 
+export class DirectoryPath extends Setting<string> {
+
+    constructor(id: string, label: keyof IResource, description: keyof IResource, initial: string) {
+        super(id, label, description, initial);
+    }
+}
+
 class Settings implements Iterable<ISetting> {
 
     private readonly settings: Record<string, ISetting> = {};

@@ -5,7 +5,7 @@ import ElectronRemoteProcedureCallContract from './electron/RemoteProcedureCallC
 
 export interface IRemoteProcedureCallContract {
     LoadMediaContainerFromURL(url: string): Promise<void>;
-    OpenPath(path: string, ...segments: string[]): Promise<void>;
+    ShowItemInFolder(path: string, ...segments: string[]): Promise<void>;
 }
 
 let instance: IRemoteProcedureCallContract;

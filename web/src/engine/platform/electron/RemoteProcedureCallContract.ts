@@ -18,7 +18,7 @@ export default class RemoteProcedureCallContract implements IRemoteProcedureCall
         }
     }
 
-    public async OpenPath(path: string, ...segments: string[]): Promise<void> {
+    public async ShowItemInFolder(path: string, ...segments: string[]): Promise<void> {
         await this.ipc.Invoke(Channels.RemoteProcedureCallContract.OpenPath, path, ...segments);
     }
 }
