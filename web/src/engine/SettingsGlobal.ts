@@ -1,4 +1,4 @@
-import { type SettingsManager, Check, Numeric, Text, Secret, Choice, Directory } from './SettingsManager';
+import { type SettingsManager, Check, Numeric, Text, Secret, Choice, Directory, DirectoryPath } from './SettingsManager';
 import { EngineResourceKey as R, LocaleID } from '../i18n/ILocale';
 import type { IFrontendInfo } from '../frontend/IFrontend';
 import { Info as InfoClassic } from '../frontend/classic/FrontendInfo';
@@ -10,6 +10,7 @@ export const enum Key {
     Frontend = 'frontend',
     Language = 'language',
     MediaDirectory = 'media-directory',
+    MediaDirectoryPath = 'media-directory-path',
     UseWebsiteSubDirectory = 'website-subdirectory',
     MangaExportFormat = 'manga-export-format',
     DescramblingFormat = 'descrambling-format',
@@ -52,6 +53,12 @@ export async function Initialize(settingsManager: SettingsManager, frontends: IF
             R.Settings_Global_MediaDirectory,
             R.Settings_Global_MediaDirectoryInfo,
             null
+        ),
+        new DirectoryPath(
+            Key.MediaDirectoryPath,
+            R.Settings_Global_MediaDirectory,
+            R.Settings_Global_MediaDirectoryInfo,
+            ''
         ),
         new Check(
             Key.UseWebsiteSubDirectory,

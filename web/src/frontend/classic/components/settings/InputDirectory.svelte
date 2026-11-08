@@ -2,6 +2,7 @@
     import { onMount, onDestroy } from 'svelte';
     import { TextInput } from 'carbon-components-svelte';
     import type { Directory } from '../../../../engine/SettingsManager';
+    import { GlobalKey } from '../../../../engine/SettingsGlobal';
     import { GlobalSettings } from '../../stores/Settings.svelte';
     import SettingItem from './SettingItem.svelte';
 
@@ -25,6 +26,11 @@
         });
         if (directory) {
             setting.Value = directory;
+            // Also store the path string for use in showItemInFolder (survives serialization)
+            const pathSetting = GlobalSettings.Get(GlobalKey.MediaDirectoryPath);
+            if(pathSetting && directory.path) {
+                pathSetting.Value = directory.path;
+            }
         }
     }
 </script>
