@@ -29,16 +29,14 @@ export class IPC {
 
     private readonly messageHandlers = new Map<string, MessageCallback>;
     private readonly requestHandlers = new Map<string, RequestCallback>;
+    private tabId: number | null = null;
 
     constructor() {
         chrome.runtime.onMessage.addListener(this.OnMessage.bind(this));
     }
 
-    private async GetTabID(): Promise<number> {
-        // TODO: improve query filter e.g., windowID or tabID
-        // FIXME: The returned tab ID is invalid and crashes chrome
-        const tabs = await new Promise<chrome.tabs.Tab[]>(resolve => chrome.tabs.query({ active: true }, resolve));
-        return tabs.at(0)?.id ?? Number.NaN;
+    public SetTabId(tabId: number) {
+        this.tabId = tabId;
     }
 
     private async OnMessage(message: Payload, _sender: chrome.runtime.MessageSender, sendResponse: (response?: JSONElement) => void): Promise<void> {
@@ -74,8 +72,10 @@ export class IPC {
      * The sender does not receive a response (fire & forget).
      */
     public async Send<TParameters extends JSONArray>(channel: string, ...parameters: TParameters): Promise<void> {
-        const tab = await this.GetTabID();
-        return chrome.tabs.sendMessage<Payload, void>(tab, { channel, parameters });
+        if (this.tabId === null) {
+            throw new Error('Tab ID not set');
+        }
+        return chrome.tabs.sendMessage<Payload, void>(this.tabId, { channel, parameters });
     }
 
     Handle(channel: Channels.RemoteProcedureCallManager.Stop, callback: () => Promise<undefined>): void;
@@ -96,7 +96,9 @@ export class IPC {
      * The sender receives a response with the result from the handler.
      */
     public async Invoke<TParameters extends JSONArray, TReturn extends JSONElement>(channel: string, ...parameters: TParameters): Promise<TReturn | undefined> {
-        const tab = await this.GetTabID();
-        return new Promise<TReturn | undefined>(resolve => chrome.tabs.sendMessage<Payload, TReturn>(tab, { channel, parameters }, resolve));
+        if (this.tabId === null) {
+            throw new Error('Tab ID not set');
+        }
+        return new Promise<TReturn | undefined>(resolve => chrome.tabs.sendMessage<Payload, TReturn>(this.tabId, { channel, parameters }, resolve));
     }
 }
