@@ -36,6 +36,16 @@ async function OpenWindow() {
     new RemoteProcedureCallManager(rpc, ipc);
 
     const url = argv.origin ?? GetDefaultURL() ?? 'about:blank';
+
+    // Listen for the web page tab being created and cache its ID
+    const tabCreatedListener = (tab: chrome.tabs.Tab) => {
+        if (tab.url?.startsWith(url)) {
+            ipc.SetTabId(tab.id);
+            chrome.tabs.onCreated.removeListener(tabCreatedListener);
+        }
+    };
+    chrome.tabs.onCreated.addListener(tabCreatedListener);
+
     const win = await new Promise<NWJS_Helpers.win>((resolve, reject) => nw.Window.open(url, {
         id: 'hakuneko',
         show: url ? false : true,
