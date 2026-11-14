@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>HakuNeko Assistant</title>
+    <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>HakuNeko Assistant</h1>
+            <p class="subtitle">Connect to your HakuNeko instance</p>
+        </header>
+
+        <div class="status-bar" id="statusBar">
+            <span class="status-dot" id="statusDot"></span>
+            <span class="status-text" id="statusText">Not connected</span>
+        </div>
+
+        <form id="settingsForm">
+            <div class="form-group">
+                <label for="rpcHost">Host</label>
+                <input type="text" id="rpcHost" value="localhost" placeholder="localhost">
+            </div>
+
+            <div class="form-group">
+                <label for="rpcPort">Port</label>
+                <input type="number" id="rpcPort" value="3000" placeholder="3000">
+            </div>
+
+            <div class="form-group">
+                <label for="rpcToken">Token</label>
+                <input type="text" id="rpcToken" placeholder="RPC token from HakuNeko settings">
+            </div>
+
+            <button type="submit" class="btn btn-primary">Save Settings</button>
+            <button type="button" id="testBtn" class="btn btn-secondary">Test Connection</button>
+        </form>
+
+        <div class="test-result" id="testResult"></div>
+
+        <footer>
+            <p>Click the floating button on manga chapter pages to send them to HakuNeko.</p>
+        </footer>
+    </div>
+
+    <script src="popup.js"></script>
+</body>
+</html>
