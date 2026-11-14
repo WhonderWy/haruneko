@@ -17,7 +17,7 @@ export class RemoteProcedureCallManager {
     }
 
     private async Restart(port: number, secret: string): Promise<undefined> {
-        await this.rpc.Listen(port, secret, [/^(chrome-)?extension:/i]);
+        await this.rpc.Listen(port, secret, [/^(chrome-|moz-)?extension:/i]);
         return undefined;
     }
 }
