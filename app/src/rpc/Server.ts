@@ -1,4 +1,4 @@
-import { createServer, type Server, type IncomingMessage } from 'node:http';
+import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHash } from 'node:crypto';
 import { CreateServer } from 'websocket-rpc/server';
 import type { Contract } from './Contract';
@@ -16,11 +16,13 @@ export class RPCServer {
     private readonly websocket: ReturnType<typeof CreateServer>;
     private allowedOrigins: RegExp[] = [];
     private token?: string = undefined;
+    private contract?: Contract = undefined;
 
     constructor(endpoint: string, contract: Contract) {
+        this.contract = contract;
         this.httpd = createServer()
             .on('connect', this.DestroyConnection.bind(this))
-            .on('request', this.DestroyConnection.bind(this))
+            .on('request', this.HandleRequest.bind(this))
             .on('upgrade', this.Authorize.bind(this));
         this.websocket = CreateServer(contract, {
             server: this.httpd,
@@ -37,7 +39,6 @@ export class RPCServer {
 
     private Close(): Promise<void> {
         return new Promise<void>(resolve => this.httpd.close(() => resolve()));
-        //return new Promise<void>(resolve => this.websocket.close(() => resolve()));
     }
 
     public Stop(): void {
@@ -57,6 +58,79 @@ export class RPCServer {
         request?.socket?.destroy();
     }
 
+    private HandleRequest(request: IncomingMessage, response: ServerResponse) {
+        try {
+            // Allow requests with no origin (e.g., from extensions or curl)
+            if(request.headers.origin && !this.allowedOrigins.some(pattern => pattern.test(request.headers.origin))) {
+                throw new AccessDeniedError(`Requests with origin '${request.headers.origin}' are not allowed!`);
+            }
+
+            const authHeader = request.headers.authorization;
+            if(authHeader && authHeader.startsWith('Bearer ')) {
+                const providedToken = authHeader.slice(7);
+                if(providedToken !== this.token) {
+                    throw new AccessDeniedError('Invalid token');
+                }
+            } else if(this.token) {
+                const url = new URL(request.url ?? '', 'http://' + request.headers.host);
+                if(url.searchParams.get('token') !== this.token) {
+                    throw new AccessDeniedError('Missing or invalid token');
+                }
+            }
+
+            let body = '';
+            request.on('data', chunk => body += chunk);
+            request.on('end', async () => {
+                try {
+                    const message = JSON.parse(body);
+                    if(message.jsonrpc !== '2.0') {
+                        throw new Error('Invalid JSON-RPC version');
+                    }
+
+                    let result;
+                    let error;
+
+                    try {
+                        if(message.method === 'ping') {
+                            result = 'pong';
+                        } else if(this.contract && message.method in this.contract) {
+                            const method = (this.contract as any)[message.method];
+                            result = await method.apply(this.contract, message.params || []);
+                        } else {
+                            error = { code: -32601, message: 'Method not found' };
+                        }
+                    } catch(e) {
+                        error = { code: -32000, message: e.message };
+                    }
+
+                    const responseObj = {
+                        jsonrpc: '2.0',
+                        id: message.id,
+                        result: result,
+                        error: error
+                    };
+
+                    response.writeHead(200, { 'Content-Type': 'application/json' });
+                    response.end(JSON.stringify(responseObj));
+                } catch(e) {
+                    response.writeHead(400, { 'Content-Type': 'application/json' });
+                    response.end(JSON.stringify({
+                        jsonrpc: '2.0',
+                        id: null,
+                        error: { code: -32700, message: 'Parse error' }
+                    }));
+                }
+            });
+        } catch(error) {
+            response.writeHead(403, { 'Content-Type': 'application/json' });
+            response.end(JSON.stringify({
+                jsonrpc: '2.0',
+                id: null,
+                error: { code: -32000, message: error.message }
+            }));
+        }
+    }
+
     private Authorize(request: IncomingMessage) {
         try {
             if(!this.allowedOrigins.some(pattern => pattern.test(request.headers.origin ?? ''))) {
@@ -69,8 +143,6 @@ export class RPCServer {
                 throw new AccessDeniedError(`Request with upgrade '${request.headers.upgrade}' are not allowed!`);
             }
             if(new URL(request.url ?? '', 'http://' + request.headers.host).searchParams.get('token') !== this.token) {
-                // TODO: Show forbidden response with helpful error message?
-                //request.end(403);
                 throw new AccessDeniedError('Requests with missing or invalid token are not allowed!');
             }
         } catch(error) {
