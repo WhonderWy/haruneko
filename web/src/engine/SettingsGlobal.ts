@@ -170,9 +170,9 @@ export async function Initialize(settingsManager: SettingsManager, frontends: IF
             R.Settings_Global_ProxyType,
             R.Settings_Global_ProxyTypeInfo,
             'socks5',
-            { key: 'socks5', label: 'SOCKS5' },
-            { key: 'http', label: 'HTTP' },
-            { key: 'https', label: 'HTTPS' }
+            { key: 'socks5', label: R.Settings_Global_ProxyType_SOCKS5 },
+            { key: 'http', label: R.Settings_Global_ProxyType_HTTP },
+            { key: 'https', label: R.Settings_Global_ProxyType_HTTPS }
         ),
         new Text(
             Key.ProxyHost,
