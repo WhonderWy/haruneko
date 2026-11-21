@@ -42,6 +42,13 @@ export abstract class FetchProvider {
     }
 
     /**
+     * Configure proxy settings (platform-specific).
+     */
+    public ConfigureProxy(): Promise<void> {
+        return Promise.resolve();
+    }
+
+    /**
      * ...
      * @param request - ...
      */

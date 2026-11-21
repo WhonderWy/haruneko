@@ -50,11 +50,9 @@ export default class FetchProviderNW extends FetchProvider {
         //       chrome.declarativeWebRequest.onRequest.addRules(...);
         //       chrome.declarativeWebRequest.onRequest.addListener(...);
 
-        // Configure proxy if enabled
-        this.ConfigureProxy();
     }
 
-    private async ConfigureProxy(): Promise<void> {
+    public async ConfigureProxy(): Promise<void> {
         try {
             const settings = HakuNeko.SettingsManager.OpenScope(Scope);
             const proxyEnabled = settings.Get(Key.ProxyEnabled).Value;
