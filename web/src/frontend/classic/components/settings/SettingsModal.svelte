@@ -8,7 +8,7 @@
     } from 'carbon-components-svelte';
     import SettingsViewer from './SettingsViewer.svelte';
     import { frontendClassicSettings, frontendClassicSettingsViewer } from '../../stores/Settings.svelte';
-    import { Scope as Global_Scope } from '../../../../engine/SettingsGlobal';
+    import { Scope as Global_Scope, Key as Global_Key } from '../../../../engine/SettingsGlobal';
 
     interface Props {
         isSettingsModalOpen: boolean;
@@ -32,12 +32,17 @@
         <Tab label="General" />
         <Tab label="Interface" />
         <Tab label="Viewer" />
+        <Tab label="Network" />
         <Tab label="Trackers" />
         {#snippet content()}
             <TabContent class="settingtab">
                 <SettingsViewer
                     settings={[
-                        ...window.HakuNeko.SettingsManager.OpenScope(Global_Scope),
+                        ...window.HakuNeko.SettingsManager.OpenScope(Global_Scope).filter(s =>
+                            ![Global_Key.RPCEnabled, Global_Key.RPCPort, Global_Key.RPCSecret,
+                             Global_Key.ProxyEnabled, Global_Key.ProxyType, Global_Key.ProxyHost,
+                             Global_Key.ProxyPort, Global_Key.ProxyUsername, Global_Key.ProxyPassword].includes(s.ID)
+                        ),
                     ]}
                 />
             </TabContent>
@@ -52,6 +57,17 @@
                 <SettingsViewer
                     settings={[
                         ...frontendClassicSettingsViewer,
+                    ]}
+                />
+            </TabContent>
+            <TabContent class="settingtab">
+                <SettingsViewer
+                    settings={[
+                        ...window.HakuNeko.SettingsManager.OpenScope(Global_Scope).filter(s =>
+                            [Global_Key.RPCEnabled, Global_Key.RPCPort, Global_Key.RPCSecret,
+                             Global_Key.ProxyEnabled, Global_Key.ProxyType, Global_Key.ProxyHost,
+                             Global_Key.ProxyPort, Global_Key.ProxyUsername, Global_Key.ProxyPassword].includes(s.ID)
+                        ),
                     ]}
                 />
             </TabContent>

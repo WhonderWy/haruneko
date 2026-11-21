@@ -32,21 +32,26 @@ export default class FetchProviderElectron extends FetchProvider {
         try {
             const settings = HakuNeko.SettingsManager.OpenScope(Scope);
             const proxyEnabled = settings.Get(Key.ProxyEnabled).Value;
+            console.log('[Proxy] Configuring proxy, enabled:', proxyEnabled);
             if (proxyEnabled) {
                 const proxyType = settings.Get(Key.ProxyType).Value;
                 const proxyHost = settings.Get(Key.ProxyHost).Value;
                 const proxyPort = settings.Get(Key.ProxyPort).Value;
+                console.log('[Proxy] Setting proxy:', proxyType, proxyHost, proxyPort);
                 await this.ipc.Invoke(Channels.RemoteBrowserWindowController.SetProxy, JSON.stringify({
                     enabled: true,
                     type: proxyType,
                     host: proxyHost,
                     port: proxyPort
                 }));
+                console.log('[Proxy] Proxy configured successfully');
             } else {
                 await this.ipc.Invoke(Channels.RemoteBrowserWindowController.SetProxy, JSON.stringify({ enabled: false }));
+                console.log('[Proxy] Proxy disabled');
             }
         } catch (error) {
-            console.warn('Failed to configure proxy:', error);
+            console.error('Failed to configure proxy:', error);
+            throw error;
         }
     }
 
