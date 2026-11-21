@@ -38,7 +38,7 @@
             <TabContent class="settingtab">
                 <SettingsViewer
                     settings={[
-                        ...window.HakuNeko.SettingsManager.OpenScope(Global_Scope).filter(s =>
+                        ...[...window.HakuNeko.SettingsManager.OpenScope(Global_Scope)].filter(s =>
                             ![Global_Key.RPCEnabled, Global_Key.RPCPort, Global_Key.RPCSecret,
                              Global_Key.ProxyEnabled, Global_Key.ProxyType, Global_Key.ProxyHost,
                              Global_Key.ProxyPort, Global_Key.ProxyUsername, Global_Key.ProxyPassword].includes(s.ID)
@@ -63,7 +63,7 @@
             <TabContent class="settingtab">
                 <SettingsViewer
                     settings={[
-                        ...window.HakuNeko.SettingsManager.OpenScope(Global_Scope).filter(s =>
+                        ...[...window.HakuNeko.SettingsManager.OpenScope(Global_Scope)].filter(s =>
                             [Global_Key.RPCEnabled, Global_Key.RPCPort, Global_Key.RPCSecret,
                              Global_Key.ProxyEnabled, Global_Key.ProxyType, Global_Key.ProxyHost,
                              Global_Key.ProxyPort, Global_Key.ProxyUsername, Global_Key.ProxyPassword].includes(s.ID)
