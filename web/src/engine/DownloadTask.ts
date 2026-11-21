@@ -97,6 +97,17 @@ export class DownloadTask {
                 } else {
                     downloadManager.clearDownloadFailure( this );
                 }
+
+                // Report to smart scheduler
+                const downloadScheduler = (globalThis as any).HakuNeko?.DownloadScheduler;
+                if (downloadScheduler) {
+                    const downloadKey = downloadManager.getDownloadKey(this);
+                    if (this.status.Value === Status.Failed) {
+                        downloadScheduler.markFailed(downloadKey);
+                    } else {
+                        downloadScheduler.markDownloaded(downloadKey);
+                    }
+                }
             }
             this.Abort = this.DisabledAbort;
         }
