@@ -215,9 +215,7 @@
         />
     </div>
 {/if}
-{#if isMultiURLModalOpen}
-    <MultiURLImportModal open={isMultiURLModalOpen} />
-{/if}
+<MultiURLImportModal bind:isModalOpen={isMultiURLModalOpen} />
 <div id="Media" transition:fade>
     <div id="MediaTitle">
         <h5>Media List</h5>
