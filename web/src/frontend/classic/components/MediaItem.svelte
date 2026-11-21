@@ -89,9 +89,6 @@
 
     let downloadTask: DownloadTask = $derived(HakuNeko.DownloadManager.Queue.Value.find((task) => task.Media.IsSameAs(item)));
     let downloadTaskStatus: Status = $derived(downloadTask?.Status.Value);
-    $effect(() => {
-        downloadTask?.Status.Subscribe(refreshDownloadStatus);
-    });
 
     async function taskQueueChanged(_tasks: DownloadTask[]) {
         // downloadTask is $derived and will automatically update
