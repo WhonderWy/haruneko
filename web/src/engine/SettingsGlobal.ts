@@ -27,6 +27,12 @@ export const enum Key {
     RPCEnabled = 'RPCEnabled',
     RPCPort = 'RPCPort',
     RPCSecret = 'RPCSecret',
+    ProxyEnabled = 'proxy-enabled',
+    ProxyType = 'proxy-type',
+    ProxyHost = 'proxy-host',
+    ProxyPort = 'proxy-port',
+    ProxyUsername = 'proxy-username',
+    ProxyPassword = 'proxy-password',
 }
 
 export async function Initialize(settingsManager: SettingsManager, frontends: IFrontendInfo[]): Promise<void> {
@@ -152,6 +158,45 @@ export async function Initialize(settingsManager: SettingsManager, frontends: IF
             R.Settings_Global_DownloadScheduleInterval,
             R.Settings_Global_DownloadScheduleIntervalInfo,
             7, 1, 365
+        ),
+        new Check(
+            Key.ProxyEnabled,
+            R.Settings_Global_ProxyEnabled,
+            R.Settings_Global_ProxyEnabledInfo,
+            false
+        ),
+        new Choice(
+            Key.ProxyType,
+            R.Settings_Global_ProxyType,
+            R.Settings_Global_ProxyTypeInfo,
+            'socks5',
+            { key: 'socks5', label: R.Settings_Global_ProxyType_SOCKS5 },
+            { key: 'http', label: R.Settings_Global_ProxyType_HTTP },
+            { key: 'https', label: R.Settings_Global_ProxyType_HTTPS }
+        ),
+        new Text(
+            Key.ProxyHost,
+            R.Settings_Global_ProxyHost,
+            R.Settings_Global_ProxyHostInfo,
+            '127.0.0.1'
+        ),
+        new Numeric(
+            Key.ProxyPort,
+            R.Settings_Global_ProxyPort,
+            R.Settings_Global_ProxyPortInfo,
+            1080, 1, 65535
+        ),
+        new Text(
+            Key.ProxyUsername,
+            R.Settings_Global_ProxyUsername,
+            R.Settings_Global_ProxyUsernameInfo,
+            ''
+        ),
+        new Secret(
+            Key.ProxyPassword,
+            R.Settings_Global_ProxyPassword,
+            R.Settings_Global_ProxyPasswordInfo,
+            ''
         ),
     );
 }

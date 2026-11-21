@@ -38,6 +38,7 @@ export namespace Channels {
         OnDomReady = 'RemoteBrowserWindowController::OnDomReady',
         OnBeforeNavigate = 'RemoteBrowserWindowController::OnBeforeNavigate',
         OpenWindow = 'RemoteBrowserWindowController::OpenWindow',
+        SetProxy = 'RemoteBrowserWindowController::SetProxy',
         CloseWindow = 'RemoteBrowserWindowController::CloseWindow',
         SetVisibility = 'RemoteBrowserWindowController::SetVisibility',
         ExecuteScript = 'RemoteBrowserWindowController::ExecuteScript',

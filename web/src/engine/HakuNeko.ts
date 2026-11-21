@@ -13,7 +13,7 @@ import { DownloadScheduler } from './DownloadScheduler';
 import { DownloadDirectoryScanner } from './DownloadDirectoryScanner';
 import { AutoDownloadScheduler } from './AutoDownloadScheduler';
 import { CreateBloatGuard } from './platform/BloatGuard';
-import { SetupFetchProvider } from './platform/FetchProvider';
+import { SetupFetchProvider, GetFetchProvider } from './platform/FetchProvider';
 import { CreateRemoteProcedureCallManager } from './platform/RemoteProcedureCallManager';
 import { CreateRemoteProcedureCallContract } from './platform/RemoteProcedureCallContract';
 import type { IFrontendInfo } from '../frontend/IFrontend';
@@ -54,6 +54,7 @@ export class HakuNeko {
         await CreateBloatGuard().Initialize();
         await this.FeatureFlags.Initialize();
         await InitGlobalSettings(this.SettingsManager, frontends);
+        await GetFetchProvider().ConfigureProxy();
         CreateRemoteProcedureCallManager(this.#settingsManager);
         CreateRemoteProcedureCallContract();
         // Preload bookmarks flags to show content to view

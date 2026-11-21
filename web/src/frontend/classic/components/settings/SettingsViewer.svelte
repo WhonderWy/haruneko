@@ -5,6 +5,7 @@
         Choice,
         Numeric,
         Directory,
+        DirectoryPath,
         Secret,
         Text,
     } from '../../../../engine/SettingsManager';
@@ -36,6 +37,8 @@
             <InputNumeric {setting} />
         {:else if setting instanceof Directory}
             <InputDirectory {setting} />
+        {:else if setting instanceof DirectoryPath}
+            <InputText {setting} />
         {:else}
             <p>Unknown setting type: {setting.constructor.name}</p>
         {/if}
