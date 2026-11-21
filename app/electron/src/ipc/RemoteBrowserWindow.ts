@@ -83,12 +83,17 @@ export class RemoteBrowserWindowController {
     }
 
     private async SetProxy(proxyConfig: string): Promise<void> {
+        console.log('[Proxy] Electron SetProxy called with:', proxyConfig);
         const config = JSON.parse(proxyConfig);
         if (!config.enabled) {
+            console.log('[Proxy] Disabling proxy');
             await session.defaultSession.setProxy({ proxyRules: '' });
+            console.log('[Proxy] Proxy disabled');
             return;
         }
         const proxyUrl = `${config.type}://${config.host}:${config.port}`;
+        console.log('[Proxy] Setting proxy to:', proxyUrl);
         await session.defaultSession.setProxy({ proxyRules: proxyUrl });
+        console.log('[Proxy] Proxy set successfully');
     }
 }
