@@ -22,7 +22,7 @@ export class MultiURLPlugin extends MediaContainer<Manga> {
      * @param onProgress Optional progress callback (imported, total)
      * @returns Import result summary
      */
-    public async ImportURLs(urls: string[], onProgress?: (imported: number, total: number) => void): Promise<MultiURLImportResult> {
+    public async ImportURLs(urls: string, onProgress?: (imported: number, total: number) => void): Promise<MultiURLImportResult> {
         const urlLines = urls
             .split(/\r?\n/)
             .map(line => line.trim())

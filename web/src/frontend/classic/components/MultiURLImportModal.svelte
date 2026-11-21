@@ -11,12 +11,20 @@
     const importButtonInfo = { text: 'Import' };
 
     function OnSecondaryButtonClick(event: CustomEvent<{ text: string }>) {
+        console.log('[MultiURL] Button clicked:', event.detail.text, 'urls:', urls.length);
         if (event.detail.text === importButtonInfo.text && urls.trim()) {
             pressedButton = importButtonInfo;
+            console.log('[MultiURL] Calling ImportURLs');
             importResult = HakuNeko.MultiURLPlugin.ImportURLs(urls).then(result => {
+                console.log('[MultiURL] ImportURLs completed:', result);
                 UI.selectedPlugin = HakuNeko.MultiURLPlugin;
                 return result;
+            }).catch(error => {
+                console.error('[MultiURL] ImportURLs error:', error);
+                throw error;
             });
+        } else {
+            console.log('[MultiURL] Condition failed');
         }
     }
 
