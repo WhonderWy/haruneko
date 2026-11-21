@@ -6,6 +6,8 @@ import ElectronRemoteProcedureCallContract from './electron/RemoteProcedureCallC
 export interface IRemoteProcedureCallContract {
     LoadMediaContainerFromURL(url: string): Promise<void>;
     ShowItemInFolder(path: string, ...segments: string[]): Promise<void>;
+    DownloadAllSmart(): Promise<void>;
+    GetDownloadSchedule(): Promise<any>;
 }
 
 let instance: IRemoteProcedureCallContract;

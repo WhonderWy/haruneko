@@ -225,6 +225,10 @@ const translations: VariantResource = {
   Settings_Global_RPCSecretInfo: 'The passphrase required by compatible 3rd-party applications to interact with this HakuNeko instance (e.g., HakuNeko Assistant)',
   Settings_Global_RetryCooldownDays: 'Retry Cooldown',
   Settings_Global_RetryCooldownDaysInfo: 'The number of days to wait before a failed chapter download is retried again during a batch update.\nFailed chapter downloads will not be retried again before the cooldown has passed.\n\nDefault: 7 days',
+  Settings_Global_DownloadScheduleEnabled: 'Smart Download Scheduling',
+  Settings_Global_DownloadScheduleEnabledInfo: 'Enable smart scheduling that only attempts to download chapters once per week (or configured interval).\nManual downloads bypass this schedule.\n\nDefault: Enabled',
+  Settings_Global_DownloadScheduleInterval: 'Download Interval (days)',
+  Settings_Global_DownloadScheduleIntervalInfo: 'The number of days between download attempts for each chapter.\nFailed downloads use exponential backoff (7d, 14d, 21d, 28d max).\n\nDefault: 7 days',
   //
   Settings_FeatureFlags_Label: 'Feature Flags',
   Settings_FeatureFlags_Description: 'Advanced/Experimental options especially for HakuNeko developers, contributors and power users',

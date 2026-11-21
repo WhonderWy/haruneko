@@ -8,6 +8,9 @@ import { InteractiveFileContentProvider } from './InteractiveFileContentProvider
 import { SettingsManager, type Check } from './SettingsManager';
 import { FeatureFlags } from './FeatureFlags';
 import { DownloadManager } from './DownloadManager';
+import { DownloadScheduler } from './DownloadScheduler';
+import { DownloadDirectoryScanner } from './DownloadDirectoryScanner';
+import { AutoDownloadScheduler } from './AutoDownloadScheduler';
 import { CreateBloatGuard } from './platform/BloatGuard';
 import { SetupFetchProvider } from './platform/FetchProvider';
 import { CreateRemoteProcedureCallManager } from './platform/RemoteProcedureCallManager';
@@ -24,6 +27,9 @@ export class HakuNeko {
     readonly #bookmarkPlugin: BookmarkPlugin;
     readonly #itemflagManager: ItemflagManager;
     readonly #downloadManager: DownloadManager;
+    readonly #downloadScheduler: DownloadScheduler;
+    readonly #downloadDirectoryScanner: DownloadDirectoryScanner;
+    readonly #autoDownloadScheduler: AutoDownloadScheduler;
     readonly #pastedClipboardURL = new Observable<URL>(null);
 
     constructor() {
@@ -34,6 +40,10 @@ export class HakuNeko {
         this.#bookmarkPlugin = new BookmarkPlugin(this.#storageController, this.#pluginController, new InteractiveFileContentProvider());
         this.#itemflagManager = new ItemflagManager(this.#storageController);
         this.#downloadManager = new DownloadManager(this.#storageController, this.#settingsManager);
+        this.#downloadScheduler = new DownloadScheduler(this.#storageController);
+        this.#downloadDirectoryScanner = new DownloadDirectoryScanner(this.#storageController, this.#settingsManager, this.#downloadScheduler);
+        this.#downloadManager.setDownloadScheduler(this.#downloadScheduler);
+        this.#autoDownloadScheduler = new AutoDownloadScheduler(this.#downloadManager, this.#downloadScheduler, this.#bookmarkPlugin, this.#settingsManager);
         SetupFetchProvider(this.#featureFlags);
     }
 
@@ -45,7 +55,11 @@ export class HakuNeko {
         CreateRemoteProcedureCallContract();
         // Preload bookmarks flags to show content to view
         const checkNewContent = this.SettingsManager.OpenScope().Get<Check>(GlobalKey.CheckNewContent).Value ;
-        if (checkNewContent) this.BookmarkPlugin.RefreshAllFlags();
+        if (checkNewContent) {
+            this.BookmarkPlugin.RefreshAllFlags();
+            // Start automatic download scheduler
+            this.#autoDownloadScheduler.start();
+        }
 
     }
 
@@ -75,6 +89,18 @@ export class HakuNeko {
 
     public get DownloadManager(): DownloadManager {
         return this.#downloadManager;
+    }
+
+    public get DownloadScheduler(): DownloadScheduler {
+        return this.#downloadScheduler;
+    }
+
+    public get DownloadDirectoryScanner(): DownloadDirectoryScanner {
+        return this.#downloadDirectoryScanner;
+    }
+
+    public get AutoDownloadScheduler(): AutoDownloadScheduler {
+        return this.#autoDownloadScheduler;
     }
 
     public get PastedClipboardURL(): Observable<URL> {
