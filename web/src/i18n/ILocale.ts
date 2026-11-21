@@ -321,6 +321,10 @@ export enum EngineResourceKey {
     Settings_Global_RPCSecretInfo = 'Settings_Global_RPCSecretInfo',
     Settings_Global_RetryCooldownDays = 'Settings_Global_RetryCooldownDays',
     Settings_Global_RetryCooldownDaysInfo = 'Settings_Global_RetryCooldownDaysInfo',
+    Settings_Global_DownloadScheduleEnabled = 'Settings_Global_DownloadScheduleEnabled',
+    Settings_Global_DownloadScheduleEnabledInfo = 'Settings_Global_DownloadScheduleEnabledInfo',
+    Settings_Global_DownloadScheduleInterval = 'Settings_Global_DownloadScheduleInterval',
+    Settings_Global_DownloadScheduleIntervalInfo = 'Settings_Global_DownloadScheduleIntervalInfo',
 
     Settings_FeatureFlags_Label = 'Settings_FeatureFlags_Label',
     Settings_FeatureFlags_Description = 'Settings_FeatureFlags_Description',

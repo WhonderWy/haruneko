@@ -34,6 +34,11 @@ const VersionUpgrades = [
     function V5_1(db: IDBDatabase) {
         db.createObjectStore(Store.DownloadFailures);
     },
+    // V5_1 => V6
+    function V6(db: IDBDatabase) {
+        db.createObjectStore(Store.DownloadSchedule);
+        db.createObjectStore(Store.DownloadedChapters);
+    },
 ];
 
 const Version = VersionUpgrades.length;
