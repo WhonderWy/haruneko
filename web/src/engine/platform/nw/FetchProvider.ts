@@ -2,6 +2,7 @@ import { FetchProvider } from '../FetchProviderCommon';
 import { ParseCookiesFromHeader, MergeCookiesIntoHeader } from '../CookieHelper';
 import { FetchConcealedRequest, FetchApiSupportedPrefix } from '../FetchConcealedRequest';
 import type { FeatureFlags } from '../../FeatureFlags';
+import { Scope, Key } from '../../SettingsGlobal';
 
 export default class FetchProviderNW extends FetchProvider {
 
@@ -48,6 +49,49 @@ export default class FetchProviderNW extends FetchProvider {
         //       => https://developer.chrome.com/docs/extensions/reference/declarativeNetRequest/#evaluation
         //       chrome.declarativeWebRequest.onRequest.addRules(...);
         //       chrome.declarativeWebRequest.onRequest.addListener(...);
+
+        // Configure proxy if enabled
+        this.ConfigureProxy();
+    }
+
+    private async ConfigureProxy(): Promise<void> {
+        try {
+            const settings = HakuNeko.SettingsManager.OpenScope(Scope);
+            const proxyEnabled = settings.Get(Key.ProxyEnabled).Value;
+            if (proxyEnabled) {
+                const proxyType = settings.Get(Key.ProxyType).Value as "http" | "https" | "quic" | "socks4" | "socks5";
+                const proxyHost = settings.Get(Key.ProxyHost).Value as string;
+                const proxyPort = settings.Get(Key.ProxyPort).Value as number;
+                chrome.proxy.settings.set({
+                    value: {
+                        mode: 'fixed_servers',
+                        rules: {
+                            singleProxy: {
+                                scheme: proxyType,
+                                host: proxyHost,
+                                port: proxyPort
+                            }
+                        }
+                    }
+                }, () => {
+                    if (chrome.runtime.lastError) {
+                        console.warn('Failed to set proxy:', chrome.runtime.lastError.message);
+                    }
+                });
+            } else {
+                chrome.proxy.settings.set({
+                    value: {
+                        mode: 'direct'
+                    }
+                }, () => {
+                    if (chrome.runtime.lastError) {
+                        console.warn('Failed to reset proxy:', chrome.runtime.lastError.message);
+                    }
+                });
+            }
+        } catch (error) {
+            console.warn('Failed to configure proxy:', error);
+        }
     }
 
     async Fetch(request: Request): Promise<Response> {
