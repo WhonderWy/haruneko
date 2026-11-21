@@ -2,6 +2,7 @@ import { Initialize as InitGlobalSettings, Key as GlobalKey } from './SettingsGl
 import { Tags } from './Tags';
 import { PluginController } from './PluginController';
 import { BookmarkPlugin } from './providers/BookmarkPlugin';
+import { MultiURLPlugin } from './providers/MultiURLPlugin';
 import { ItemflagManager } from './ItemflagManager';
 import { CreateStorageController, type StorageController } from './StorageController';
 import { InteractiveFileContentProvider } from './InteractiveFileContentProvider';
@@ -25,6 +26,7 @@ export class HakuNeko {
     readonly #featureFlags: FeatureFlags;
     readonly #pluginController: PluginController;
     readonly #bookmarkPlugin: BookmarkPlugin;
+    readonly #multiURLPlugin: MultiURLPlugin;
     readonly #itemflagManager: ItemflagManager;
     readonly #downloadManager: DownloadManager;
     readonly #downloadScheduler: DownloadScheduler;
@@ -38,6 +40,7 @@ export class HakuNeko {
         this.#featureFlags = new FeatureFlags(this.#settingsManager);
         this.#pluginController = new PluginController(this.#storageController, this.#settingsManager);
         this.#bookmarkPlugin = new BookmarkPlugin(this.#storageController, this.#pluginController, new InteractiveFileContentProvider());
+        this.#multiURLPlugin = new MultiURLPlugin(this.#pluginController);
         this.#itemflagManager = new ItemflagManager(this.#storageController);
         this.#downloadManager = new DownloadManager(this.#storageController, this.#settingsManager);
         this.#downloadScheduler = new DownloadScheduler(this.#storageController);
@@ -81,6 +84,10 @@ export class HakuNeko {
 
     public get BookmarkPlugin(): BookmarkPlugin {
         return this.#bookmarkPlugin;
+    }
+
+    public get MultiURLPlugin(): MultiURLPlugin {
+        return this.#multiURLPlugin;
     }
 
     public get ItemflagManager(): ItemflagManager {

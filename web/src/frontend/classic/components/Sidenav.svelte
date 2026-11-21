@@ -8,6 +8,7 @@
     import App from 'carbon-icons-svelte/lib/App.svelte';
     import Bookmark from 'carbon-icons-svelte/lib/Bookmark.svelte';
     import CopyLink from 'carbon-icons-svelte/lib/CopyLink.svelte';
+    import DocumentImport from 'carbon-icons-svelte/lib/DocumentImport.svelte';
     import Debug from 'carbon-icons-svelte/lib/Debug.svelte';
     import Doc from 'carbon-icons-svelte/lib/Doc.svelte';
     import Document from 'carbon-icons-svelte/lib/Document.svelte';
@@ -76,6 +77,12 @@
             icon={CopyLink}
             onclick={() =>
                 document.dispatchEvent(new Event('media-paste-url'))}
+        />
+        <SideNavLink
+            text={'Import Multiple URLs'}
+            icon={DocumentImport}
+            onclick={() =>
+                document.dispatchEvent(new Event('media-import-multi-url'))}
         />
         <SideNavLink
             text={GlobalSettings.Locale.Frontend_Plugins()}
