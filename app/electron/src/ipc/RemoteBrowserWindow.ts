@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { BrowserWindow, type BrowserWindowConstructorOptions } from 'electron';
+import { BrowserWindow, session, type BrowserWindowConstructorOptions } from 'electron';
 import type { IPC } from './InterProcessCommunication';
 import { Channels } from './InterProcessCommunicationChannels';
 
@@ -14,6 +14,7 @@ export class RemoteBrowserWindowController {
         this.ipc.Handle(Channels.RemoteBrowserWindowController.ExecuteScript, this.ExecuteScript.bind(this));
         this.ipc.Handle(Channels.RemoteBrowserWindowController.SendDebugCommand, this.SendDebugCommand.bind(this));
         this.ipc.Handle(Channels.RemoteBrowserWindowController.LoadURL, this.LoadURL.bind(this));
+        this.ipc.Handle(Channels.RemoteBrowserWindowController.SetProxy, this.SetProxy.bind(this));
     }
 
     private Throw(message: string): never {
@@ -79,5 +80,15 @@ export class RemoteBrowserWindowController {
 
     private async LoadURL(windowID: number, url: string, options: string): Promise<void> {
         await this.FindWindow(windowID).loadURL(url, JSON.parse(options));
+    }
+
+    private async SetProxy(proxyConfig: string): Promise<void> {
+        const config = JSON.parse(proxyConfig);
+        if (!config.enabled) {
+            await session.defaultSession.setProxy({ proxyRules: '' });
+            return;
+        }
+        const proxyUrl = `${config.type}://${config.host}:${config.port}`;
+        await session.defaultSession.setProxy({ proxyRules: proxyUrl });
     }
 }

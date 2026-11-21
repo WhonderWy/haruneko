@@ -3,6 +3,7 @@ import { FetchConcealedRequest, FetchApiSupportedPrefix } from '../FetchConceale
 import type { FeatureFlags } from '../../FeatureFlags';
 import { GetIPC } from './InterProcessCommunication';
 import { Channels } from '../../../../../app/electron/src/ipc/InterProcessCommunicationChannels';
+import { Scope, Key } from '../../SettingsGlobal';
 
 export default class FetchProviderElectron extends FetchProvider {
 
@@ -25,6 +26,31 @@ export default class FetchProviderElectron extends FetchProvider {
         }
 
         this.ipc.Invoke(Channels.FetchProvider.Initialize, FetchApiSupportedPrefix);
+
+        // Configure proxy if enabled
+        this.ConfigureProxy();
+    }
+
+    private async ConfigureProxy(): Promise<void> {
+        try {
+            const settings = HakuNeko.SettingsManager.OpenScope(Scope);
+            const proxyEnabled = settings.Get(Key.ProxyEnabled).Value;
+            if (proxyEnabled) {
+                const proxyType = settings.Get(Key.ProxyType).Value;
+                const proxyHost = settings.Get(Key.ProxyHost).Value;
+                const proxyPort = settings.Get(Key.ProxyPort).Value;
+                await this.ipc.Invoke(Channels.RemoteBrowserWindowController.SetProxy, JSON.stringify({
+                    enabled: true,
+                    type: proxyType,
+                    host: proxyHost,
+                    port: proxyPort
+                }));
+            } else {
+                await this.ipc.Invoke(Channels.RemoteBrowserWindowController.SetProxy, JSON.stringify({ enabled: false }));
+            }
+        } catch (error) {
+            console.warn('Failed to configure proxy:', error);
+        }
     }
 
     async Fetch(request: Request): Promise<Response> {
