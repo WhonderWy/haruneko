@@ -15,6 +15,10 @@ export function SetupFetchProvider(featureFlags: FeatureFlags) {
     instance.Initialize(featureFlags);
 }
 
+export function GetFetchProvider(): FetchProvider {
+    return instance;
+}
+
 /** {@inheritDoc FetchProvider.Fetch} @see {@link FetchProvider.Fetch} */
 export const Fetch: typeof instance.Fetch = (request) => instance.Fetch(request);
 /** {@inheritDoc FetchProvider.FetchHTML} @see {@link FetchProvider.FetchHTML} */

@@ -22,13 +22,14 @@ describe('RemoteBrowserWindowController', () => {
             const fixture = new TestFixture();
             const testee = fixture.CreatTestee();
             expect(testee).toBeDefined();
-            expect(fixture.mockIPC.Handle).toHaveBeenCalledTimes(6);
+            expect(fixture.mockIPC.Handle).toHaveBeenCalledTimes(7);
             expect(fixture.mockIPC.Handle).toHaveBeenCalledWith(Channels.RemoteBrowserWindowController.OpenWindow, expect.anything());
             expect(fixture.mockIPC.Handle).toHaveBeenCalledWith(Channels.RemoteBrowserWindowController.CloseWindow, expect.anything());
             expect(fixture.mockIPC.Handle).toHaveBeenCalledWith(Channels.RemoteBrowserWindowController.SetVisibility, expect.anything());
             expect(fixture.mockIPC.Handle).toHaveBeenCalledWith(Channels.RemoteBrowserWindowController.ExecuteScript, expect.anything());
             expect(fixture.mockIPC.Handle).toHaveBeenCalledWith(Channels.RemoteBrowserWindowController.SendDebugCommand, expect.anything());
             expect(fixture.mockIPC.Handle).toHaveBeenCalledWith(Channels.RemoteBrowserWindowController.LoadURL, expect.anything());
+            expect(fixture.mockIPC.Handle).toHaveBeenCalledWith(Channels.RemoteBrowserWindowController.SetProxy, expect.anything());
         });
     });
 });
