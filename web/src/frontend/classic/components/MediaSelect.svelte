@@ -11,6 +11,7 @@
     import BookmarkFilled from 'carbon-icons-svelte/lib/BookmarkFilled.svelte';
     import UpdateNow from 'carbon-icons-svelte/lib/UpdateNow.svelte';
     import CopyLink from 'carbon-icons-svelte/lib/CopyLink.svelte';
+    import DocumentImport from 'carbon-icons-svelte/lib/DocumentImport.svelte';
     import type {
         ComboBoxItem,
     } from 'carbon-components-svelte/src/ComboBox/ComboBox.svelte';
@@ -22,6 +23,7 @@
     import Media from './Media.svelte';
     import Tracker from './Tracker.svelte';
     import VirtualList from '../lib/VirtualList.svelte';
+    import MultiURLImportModal from './MultiURLImportModal.svelte';
     // UI : Stores
     import {Store as UI } from '../stores/Stores.svelte';
     import { Settings } from '../stores/Settings.svelte';
@@ -63,6 +65,12 @@
             id: HakuNeko.BookmarkPlugin.Identifier,
             text: HakuNeko.BookmarkPlugin.Title,
             value : HakuNeko.BookmarkPlugin,
+            isFavorite: true
+        },
+        {
+            id: HakuNeko.MultiURLPlugin.Identifier,
+            text: HakuNeko.MultiURLPlugin.Title,
+            value: HakuNeko.MultiURLPlugin,
             isFavorite: true
         },
         ...orderedPlugins.map((plugin) => {
@@ -140,6 +148,7 @@
 
     let isTrackerModalOpen = $state(false);
     let selectedTracker: MediaInfoTracker = $state();
+    let isMultiURLModalOpen = $state(false);
 
     function shouldFilterPlugin(item: any, value: string) {
         if (!value) return true;
@@ -159,6 +168,7 @@
     }
 
     document.addEventListener('media-paste-url', onMediaPasteURL);
+    document.addEventListener('media-import-multi-url', () => { isMultiURLModalOpen = true; });
     async function onMediaPasteURL(_event: Event) {
         try {
             const link = new URL(await navigator.clipboard.readText()).href;
@@ -186,7 +196,7 @@
     }
 
     async function selectPlugin(item: string) {
-        UI.selectedPlugin = [HakuNeko.BookmarkPlugin, ...orderedPlugins].find(
+        UI.selectedPlugin = [HakuNeko.BookmarkPlugin, HakuNeko.MultiURLPlugin, ...orderedPlugins].find(
             (plugin) => plugin.Identifier === item,
         );
     }
@@ -205,6 +215,9 @@
         />
     </div>
 {/if}
+{#if isMultiURLModalOpen}
+    <MultiURLImportModal open={isMultiURLModalOpen} />
+{/if}
 <div id="Media" transition:fade>
     <div id="MediaTitle">
         <h5>Media List</h5>
@@ -217,6 +230,16 @@
             tooltipAlignment="center"
             iconDescription="Paste media link"
             onclick={onMediaPasteURL}
+        />
+        <Button
+            role="import-multi-url"
+            icon={DocumentImport}
+            size="small"
+            kind="ghost"
+            tooltipPosition="right"
+            tooltipAlignment="center"
+            iconDescription="Import multiple URLs"
+            onclick={() => { isMultiURLModalOpen = true; }}
         />
     </div>
     <div id="Plugin">
@@ -237,6 +260,10 @@
                 <BookmarkFilled class="dropdown icon bookmarks" size={32} />
                     <div class="dropdown title favorite">{plugin.value.Title}</div>
                     <div>Your bookmarked medias</div>
+                {:else if plugin.value.IsSameAs(HakuNeko.MultiURLPlugin)}
+                    <DocumentImport class="dropdown icon bookmarks" size={32} />
+                    <div class="dropdown title favorite">{plugin.value.Title}</div>
+                    <div>Import multiple URLs</div>
                 {:else}
                     <img class="dropdown icon" alt={plugin.value.Title} src={plugin.value.Icon}/>
                     <div class="dropdown title" class:favorite={plugin.isFavorite}>{plugin.value.Title}</div>
