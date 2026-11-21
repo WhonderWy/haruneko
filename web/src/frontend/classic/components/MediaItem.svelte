@@ -84,7 +84,6 @@
         HakuNeko.ItemflagManager.EntryFlagEventChannel.Unsubscribe(
             OnFlagChangedCallback,
         );
-        downloadTask?.Status.Unsubscribe(refreshDownloadStatus);
         HakuNeko.DownloadManager.Queue.Unsubscribe(taskQueueChanged);
     });
 
@@ -94,16 +93,10 @@
         downloadTask?.Status.Subscribe(refreshDownloadStatus);
     });
 
-    async function taskQueueChanged(tasks: DownloadTask[]) {
-        downloadTask?.Status.Unsubscribe(refreshDownloadStatus);
-        downloadTask = tasks.find((task) => task.Media.IsSameAs(item));
-        downloadTask?.Status.Subscribe(refreshDownloadStatus);
-        refreshDownloadStatus(downloadTask?.Status.Value, downloadTask);
+    async function taskQueueChanged(_tasks: DownloadTask[]) {
+        // downloadTask is $derived and will automatically update
     }
     HakuNeko.DownloadManager.Queue.Subscribe(taskQueueChanged);
-    async function refreshDownloadStatus(newstatus: Status, _task: DownloadTask) {
-        downloadTaskStatus = newstatus;
-    }
 
     async function addDownload(item: StoreableMediaContainer<MediaItem>) {
         try {
