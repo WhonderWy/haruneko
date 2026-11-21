@@ -22,6 +22,8 @@ export const enum Key {
     CheckNewContentPeriod = 'check-new-content-period',
     NotifyNewContent = 'notify-new-content',
     RetryCooldownDays = 'retry-cooldown-days',
+    DownloadScheduleEnabled = 'download-schedule-enabled',
+    DownloadScheduleInterval = 'download-schedule-interval',
     RPCEnabled = 'RPCEnabled',
     RPCPort = 'RPCPort',
     RPCSecret = 'RPCSecret',
@@ -137,6 +139,18 @@ export async function Initialize(settingsManager: SettingsManager, frontends: IF
             Key.RetryCooldownDays,
             R.Settings_Global_RetryCooldownDays,
             R.Settings_Global_RetryCooldownDaysInfo,
+            7, 1, 365
+        ),
+        new Check(
+            Key.DownloadScheduleEnabled,
+            R.Settings_Global_DownloadScheduleEnabled,
+            R.Settings_Global_DownloadScheduleEnabledInfo,
+            true
+        ),
+        new Numeric(
+            Key.DownloadScheduleInterval,
+            R.Settings_Global_DownloadScheduleInterval,
+            R.Settings_Global_DownloadScheduleIntervalInfo,
             7, 1, 365
         ),
     );

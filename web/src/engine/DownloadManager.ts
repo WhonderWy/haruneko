@@ -7,6 +7,7 @@ import type { StorageController } from './StorageController';
 import { Key, Scope } from './SettingsGlobal';
 import { Numeric, type SettingsManager } from './SettingsManager';
 import { Delay, SetTimeout } from './BackgroundTimers';
+import type { DownloadScheduler } from './DownloadScheduler';
 
 export class DownloadManager {
 
@@ -17,8 +18,17 @@ export class DownloadManager {
     // -> used to prevent retrying failed chapter downloads within the cooldown window
     private failedDownloads: Record<string, number> = {};
 
+    private downloadScheduler: DownloadScheduler | null = null;
+
     constructor(private readonly storageController: StorageController, private readonly settingsManager?: SettingsManager) {
         this._loadFailedDownloads();
+    }
+
+    /**
+     * Set the download scheduler for smart scheduling.
+     */
+    public setDownloadScheduler(scheduler: DownloadScheduler): void {
+        this.downloadScheduler = scheduler;
     }
 
     public get Queue(): IObservable<DownloadTask[], DownloadManager> {
@@ -143,18 +153,45 @@ export class DownloadManager {
      * Add the given {@link containers} to the download queue.
      * Only containers that are not present in the download queue will be added.
      * Failed chapter downloads that are still within the retry cooldown window will be skipped (batch downloads).
+     * @param manualOverride If true, bypass smart scheduling (for manual downloads)
      */
     public async Enqueue(...containers: StoreableMediaContainer<MediaItem>[]): Promise<void> {
+        await this.EnqueueWithOptions(containers, { manualOverride: false });
+    }
+
+    /**
+     * Add containers to queue with options.
+     */
+    public async EnqueueWithOptions(containers: StoreableMediaContainer<MediaItem>[], options: { manualOverride?: boolean } = {}): Promise<void> {
+        const manualOverride = options.manualOverride ?? false;
         await this.InvokeQueueTransaction(() => {
             const tasks = containers.distinct()
                 .filter(container => this.queue.Value.none(task => task.Media.IsSameAs(container)))
                 .map(container => new DownloadTask(container, this.storageController));
             const approvedTasks: DownloadTask[] = [];
             for( const task of tasks ) {
+                const downloadKey = this.getDownloadKey(task);
+
+                // Check smart scheduler
+                if (this.downloadScheduler && !manualOverride) {
+                    if (!this.downloadScheduler.shouldDownload(downloadKey)) {
+                        // Skip chapters that are not due for download yet
+                        continue;
+                    }
+                }
+
                 if( this.hasRecentFailure(task) ) {
                     // skip failed chapter downloads that are still within the retry cooldown window
                     continue;
                 }
+
+                // Mark as downloading in scheduler
+                if (this.downloadScheduler) {
+                    if (manualOverride) {
+                        this.downloadScheduler.setManualOverride(downloadKey, true);
+                    }
+                }
+
                 approvedTasks.push( task );
             }
             this.queue.Push( ...approvedTasks );

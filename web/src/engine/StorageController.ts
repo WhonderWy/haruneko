@@ -7,6 +7,8 @@ export const enum Store {
     TagManager = 'CustomTags',
     MediaLists = 'MediaLists',
     DownloadFailures = 'DownloadFailures',
+    DownloadSchedule = 'DownloadSchedule',
+    DownloadedChapters = 'DownloadedChapters',
 }
 
 export interface StorageController {

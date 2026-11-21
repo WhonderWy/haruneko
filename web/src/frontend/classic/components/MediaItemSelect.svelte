@@ -266,6 +266,8 @@
 
     /**
      * Enqueues the supplied media items for download after obtaining directory access.
+     * Single-item downloads bypass smart scheduling (manual override).
+     * Batch downloads use smart scheduling.
      *
      * @param items - The media items to enqueue.
      */
@@ -277,7 +279,16 @@
             alert(error?.message ?? error);
             return;
         }
-        items.forEach(item => window.HakuNeko.DownloadManager.Enqueue(item as StoreableMediaContainer<MediaItem>));
+
+        const storeableItems = items.map(item => item as StoreableMediaContainer<MediaItem>);
+
+        // Single-item download: manual override (bypass schedule)
+        if (storeableItems.length === 1) {
+            await window.HakuNeko.DownloadManager.EnqueueWithOptions(storeableItems, { manualOverride: true });
+        } else {
+            // Batch download: use smart scheduling
+            await window.HakuNeko.DownloadManager.EnqueueWithOptions(storeableItems, { manualOverride: false });
+        }
     }
     /**
      * Enqueues all items that have not been viewed or are not currently being viewed.
