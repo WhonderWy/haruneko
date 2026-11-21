@@ -1,6 +1,6 @@
 <script lang="ts">
     import { Modal, TextArea, InlineLoading, Tag } from 'carbon-components-svelte';
-    import { HakuNeko } from '../../../engine/HakuNeko';
+
     import { Store as UI } from '../stores/Stores.svelte';
 
     export let isModalOpen = false;
@@ -15,9 +15,9 @@
         if (event.detail.text === importButtonInfo.text && urls.trim()) {
             pressedButton = importButtonInfo;
             console.log('[MultiURL] Calling ImportURLs');
-            importResult = HakuNeko.MultiURLPlugin.ImportURLs(urls).then(result => {
+            importResult = window.HakuNeko.MultiURLPlugin.ImportURLs(urls).then(result => {
                 console.log('[MultiURL] ImportURLs completed:', result);
-                UI.selectedPlugin = HakuNeko.MultiURLPlugin;
+                UI.selectedPlugin = window.HakuNeko.MultiURLPlugin;
                 return result;
             }).catch(error => {
                 console.error('[MultiURL] ImportURLs error:', error);
