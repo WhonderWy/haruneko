@@ -18,6 +18,7 @@
             importResult = window.HakuNeko.MultiURLPlugin.ImportURLs(urls).then(result => {
                 console.log('[MultiURL] ImportURLs completed:', result);
                 UI.selectedPlugin = window.HakuNeko.MultiURLPlugin;
+                document.dispatchEvent(new Event('media-list-reload'));
                 return result;
             }).catch(error => {
                 console.error('[MultiURL] ImportURLs error:', error);
