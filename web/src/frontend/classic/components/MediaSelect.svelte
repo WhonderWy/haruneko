@@ -169,6 +169,11 @@
 
     document.addEventListener('media-paste-url', onMediaPasteURL);
     document.addEventListener('media-import-multi-url', () => { isMultiURLModalOpen = true; });
+    document.addEventListener('media-list-reload', () => {
+        if (UI.selectedPlugin) {
+            loadMedias(UI.selectedPlugin);
+        }
+    });
     async function onMediaPasteURL(_event: Event) {
         try {
             const link = new URL(await navigator.clipboard.readText()).href;
