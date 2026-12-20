@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onMount, onDestroy } from 'svelte';
     import { TextInput } from 'carbon-components-svelte';
-    import type { Directory } from '../../../../engine/SettingsManager';
+    import type { Directory, DirectoryPath } from '../../../../engine/SettingsManager';
     import { Key as GlobalKey } from '../../../../engine/SettingsGlobal';
     import { GlobalSettings } from '../../stores/Settings.svelte';
     import SettingItem from './SettingItem.svelte';
@@ -27,9 +27,9 @@
         if (directory) {
             setting.Value = directory;
             // Also store the path string for use in showItemInFolder (survives serialization)
-            const pathSetting = GlobalSettings.Get(GlobalKey.MediaDirectoryPath);
-            if(pathSetting && directory.path) {
-                pathSetting.Value = directory.path;
+            if (setting.ID === GlobalKey.MediaDirectory) {
+                const native = directory as FileSystemDirectoryHandle & { path?: string };
+                HakuNeko.SettingsManager.OpenScope().Get<DirectoryPath>(GlobalKey.MediaDirectoryPath).Value = native.path ?? '';
             }
         }
     }

@@ -26,9 +26,9 @@ function createMockStorage(): StorageController {
                 delete data[store];
             }
         },
-        SaveTemporary: async (value: any) => 'temp-key',
-        LoadTemporary: async (key: string) => null,
-        RemoveTemporary: async (...keys: string[]) => {},
+        SaveTemporary: async () => 'temp-key',
+        LoadTemporary: async () => null,
+        RemoveTemporary: async () => {},
     };
 }
 
@@ -41,7 +41,7 @@ describe('DownloadScheduler', () => {
     test('should schedule download for future', () => {
         const scheduler = new DownloadScheduler(createMockStorage());
         scheduler.scheduleDownload('test::manga::chapter1', 7);
-        
+
         const entry = scheduler.getSchedule('test::manga::chapter1');
         expect(entry).not.toBeNull();
         expect(entry!.status).toBe('pending');
@@ -52,21 +52,21 @@ describe('DownloadScheduler', () => {
     test('should not allow download before next attempt time', () => {
         const scheduler = new DownloadScheduler(createMockStorage());
         scheduler.scheduleDownload('test::manga::chapter1', 7);
-        
+
         expect(scheduler.shouldDownload('test::manga::chapter1')).toBe(false);
     });
 
     test('should allow download with manual override', () => {
         const scheduler = new DownloadScheduler(createMockStorage());
         scheduler.scheduleDownload('test::manga::chapter1', 7);
-        
+
         expect(scheduler.shouldDownload('test::manga::chapter1', true)).toBe(true);
     });
 
     test('should mark chapter as downloaded', () => {
         const scheduler = new DownloadScheduler(createMockStorage());
         scheduler.markDownloaded('test::manga::chapter1', '/path/to/chapter');
-        
+
         expect(scheduler.isDownloaded('test::manga::chapter1')).toBe(true);
         expect(scheduler.shouldDownload('test::manga::chapter1')).toBe(false);
     });
@@ -74,7 +74,7 @@ describe('DownloadScheduler', () => {
     test('should allow downloaded chapter with manual override', () => {
         const scheduler = new DownloadScheduler(createMockStorage());
         scheduler.markDownloaded('test::manga::chapter1', '/path/to/chapter');
-        
+
         expect(scheduler.shouldDownload('test::manga::chapter1', true)).toBe(true);
     });
 
@@ -82,7 +82,7 @@ describe('DownloadScheduler', () => {
         const scheduler = new DownloadScheduler(createMockStorage());
         scheduler.scheduleDownload('test::manga::chapter1', 7);
         scheduler.markFailed('test::manga::chapter1');
-        
+
         const entry = scheduler.getSchedule('test::manga::chapter1');
         expect(entry!.status).toBe('failed');
         expect(entry!.attemptCount).toBe(2); // 1 from schedule + 1 from fail
@@ -95,11 +95,13 @@ describe('DownloadScheduler', () => {
         scheduler.scheduleDownload('test::manga::chapter1', 7);
         scheduler.markFailed('test::manga::chapter1');
         scheduler.markFailed('test::manga::chapter1');
-        
+
         const entry = scheduler.getSchedule('test::manga::chapter1');
         expect(entry!.status).toBe('failed');
         expect(entry!.attemptCount).toBe(3); // 1 from schedule + 2 from fail
-        // Backoff should be 21 days (7 * 3)
-        expect(entry!.nextAttempt).toBeGreaterThan(Date.now() + 20 * 24 * 60 * 60 * 1000);
+        // Backoff doubles up to four times the configured cooldown.
+        expect(entry!.nextAttempt).toBeGreaterThan(Date.now() + 27 * 24 * 60 * 60 * 1000);
+        scheduler.markFailed('test::manga::chapter1');
+        expect(entry!.nextAttempt).toBeLessThanOrEqual(Date.now() + 28 * 24 * 60 * 60 * 1000);
     });
 });

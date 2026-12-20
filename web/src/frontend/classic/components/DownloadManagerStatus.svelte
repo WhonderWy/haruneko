@@ -13,17 +13,19 @@
     import { DownloadTask, Status } from '../../../engine/DownloadTask';
     import DownloadManager from './DownloadManager.svelte';
 
-    let previousTasks: DownloadTask[] = [];
+    let previousTasks = new Set<DownloadTask>();
     let currentDownload: DownloadTask;
     let completed = 0;
     let failed = 0;
     let processing = 0;
+    let outstanding = 0;
     let progress: number;
     let status: Status;
     let isModalOpen = false;
     let downloadTasks: DownloadTask[] = HakuNeko.DownloadManager.Queue.Value;
 
     function refreshCounts() {
+        outstanding = downloadTasks.filter(job => [Status.Queued, Status.Downloading, Status.Processing].includes(job.Status.Value)).length;
         completed = downloadTasks.filter(
             (job) => job.Status.Value === Status.Completed,
         ).length;
@@ -53,32 +55,34 @@
         }
     }
 
-    HakuNeko.DownloadManager.Queue.Subscribe((tasks) => {
-        const removed = previousTasks.filter((task) => !tasks.includes(task));
-        const added = tasks.filter((task) => !previousTasks.includes(task));
-        removed.forEach((job) => job.Status.Unsubscribe(refreshStatus));
-        added.forEach((job) => job.Status.Subscribe(refreshStatus));
-        previousTasks = [...tasks];
+    function queueChanged(tasks: DownloadTask[]) {
+        const current = new Set(tasks);
+        for (const job of previousTasks) if (!current.has(job)) job.Status.Unsubscribe(refreshStatus);
+        for (const job of current) if (!previousTasks.has(job)) job.Status.Subscribe(refreshStatus);
+        previousTasks = current;
         downloadTasks = tasks;
-        refreshCounts();
-    });
+        refreshStatus();
+    }
+    HakuNeko.DownloadManager.Queue.Subscribe(queueChanged);
+    queueChanged(downloadTasks);
 
     async function refreshStatus() {
-        const nowDownloading = downloadTasks.filter((job) =>
+        const nowDownloading = downloadTasks.find((job) =>
             [Status.Downloading, Status.Processing].includes(job.Status.Value),
-        )[0];
-        if (nowDownloading && nowDownloading !== currentDownload) {
+        );
+        if (nowDownloading !== currentDownload) {
             currentDownload?.Status.Unsubscribe(refreshProgress);
             currentDownload?.Progress.Unsubscribe(refreshProgress);
             currentDownload = nowDownloading;
-            currentDownload.Progress.Subscribe(refreshProgress);
-            currentDownload.Status.Subscribe(refreshProgress);
-            refreshProgress();
+            currentDownload?.Progress.Subscribe(refreshProgress);
+            currentDownload?.Status.Subscribe(refreshProgress);
+            if (currentDownload) refreshProgress();
         }
         refreshCounts();
     }
 
     onDestroy(() => {
+        HakuNeko.DownloadManager.Queue.Unsubscribe(queueChanged);
         currentDownload?.Progress.Unsubscribe(refreshProgress);
         currentDownload?.Status.Unsubscribe(refreshProgress);
         downloadTasks.forEach((job) => job.Status.Unsubscribe(refreshStatus));
@@ -103,8 +107,8 @@
         refreshStatus();
     }
 
-    function retryTasks(status: Status) {
-        return Promise.all(downloadTasks.filter(task => task.Status.Value === status).map(task => task.Run()));
+    function retryTasks() {
+        return HakuNeko.DownloadManager.Control('retry');
     }
 
 </script>
@@ -125,7 +129,7 @@
                 size="small"
                 icon={RetryFailed}
                 iconDescription="Retry failed tasks"
-                on:click={() => retryTasks(Status.Failed)}
+                on:click={retryTasks}
             />
             <Button
                 kind="danger-tertiary"
@@ -142,13 +146,7 @@
         <div class="label">
             <CloudDownload size={32}></CloudDownload>
             <div class="count">
-                Downloads ({downloadTasks.filter((job) =>
-                    [
-                        Status.Downloading,
-                        Status.Processing,
-                        Status.Queued,
-                    ].includes(job.Status.Value),
-                )?.length})
+                Downloads ({outstanding})
             </div>
         </div>
         <div class="downloads">
@@ -162,7 +160,7 @@
                                 .Title}] {currentDownload.Media.Title}"
                         ></ProgressBar>
                     {:else}
-                        <ProgressBar size="sm" value={0} labelText="<no tasks>"
+                        <ProgressBar size="sm" value={100 * completed / downloadTasks.length} labelText="{completed} completed · {failed} failed"
                         ></ProgressBar>
                     {/if}
                 </div>

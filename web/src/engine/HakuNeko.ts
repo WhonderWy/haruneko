@@ -6,9 +6,10 @@ import { MultiURLPlugin } from './providers/MultiURLPlugin';
 import { ItemflagManager } from './ItemflagManager';
 import { CreateStorageController, type StorageController } from './StorageController';
 import { InteractiveFileContentProvider } from './InteractiveFileContentProvider';
-import { SettingsManager, type Check } from './SettingsManager';
+import { SettingsManager, type Check, type DirectoryPath, type Text } from './SettingsManager';
 import { FeatureFlags } from './FeatureFlags';
 import { DownloadManager } from './DownloadManager';
+import { LibraryBackup } from './LibraryBackup';
 import { DownloadScheduler } from './DownloadScheduler';
 import { DownloadDirectoryScanner } from './DownloadDirectoryScanner';
 import { AutoDownloadScheduler } from './AutoDownloadScheduler';
@@ -35,6 +36,7 @@ export class HakuNeko {
     readonly #autoDownloadScheduler: AutoDownloadScheduler;
     readonly #pastedClipboardURL = new Observable<URL>(null);
     public readonly ProxyManager: ProxyManager;
+    public readonly LibraryBackup: LibraryBackup;
 
     constructor() {
         this.#storageController = CreateStorageController();
@@ -47,10 +49,11 @@ export class HakuNeko {
         const provider = SetupFetchProvider(this.#featureFlags);
         this.ProxyManager = provider.CreateProxyManager(this.#settingsManager.OpenScope());
         this.#downloadManager = new DownloadManager(this.#storageController, this.#settingsManager, this.ProxyManager);
+        this.LibraryBackup = new LibraryBackup(this.#storageController, this.#bookmarkPlugin, this.#settingsManager, this.#downloadManager.Policy, this.#itemflagManager);
         this.#downloadScheduler = new DownloadScheduler(this.#storageController);
-        this.#downloadDirectoryScanner = new DownloadDirectoryScanner(this.#storageController, this.#settingsManager, this.#downloadScheduler);
+        this.#downloadDirectoryScanner = new DownloadDirectoryScanner(this.#storageController, this.#settingsManager, this.#downloadScheduler, this.#downloadManager.Policy);
         this.#downloadManager.setDownloadScheduler(this.#downloadScheduler);
-        this.#autoDownloadScheduler = new AutoDownloadScheduler(this.#downloadManager, this.#downloadScheduler, this.#bookmarkPlugin, this.#settingsManager);
+        this.#autoDownloadScheduler = new AutoDownloadScheduler(this.#downloadManager, this.#downloadDirectoryScanner, this.#bookmarkPlugin, this.#settingsManager, this.#itemflagManager);
     }
 
     public async Initialze(frontends: IFrontendInfo[]): Promise<void> {
@@ -59,14 +62,25 @@ export class HakuNeko {
         await InitGlobalSettings(this.SettingsManager, frontends);
         await this.ProxyManager.Initialize();
         CreateRemoteProcedureCallManager(this.#settingsManager);
-        CreateRemoteProcedureCallContract();
-        // Preload bookmarks flags to show content to view
-        const checkNewContent = this.SettingsManager.OpenScope().Get<Check>(GlobalKey.CheckNewContent).Value ;
-        if (checkNewContent) {
-            this.BookmarkPlugin.RefreshAllFlags();
-            // Start automatic download scheduler
-            this.#autoDownloadScheduler.start();
-        }
+        const desktop = CreateRemoteProcedureCallContract();
+        await this.BookmarkPlugin.Ready;
+        const scope = this.SettingsManager.OpenScope();
+        const root = () => scope.Get<DirectoryPath>(GlobalKey.MediaDirectoryPath).Value;
+        this.#downloadManager.CheckSpace = async () => {
+            if (root()) return desktop.Output(root(), '', []);
+            const { quota, usage } = await navigator.storage.estimate();
+            return quota - usage;
+        };
+        this.#downloadManager.AfterDownload = async chapter => {
+            const path = chapter.OutputPath;
+            const command = scope.Get<Text>(GlobalKey.PostCommand).Value;
+            if (command) await desktop.Output(root(), command, path.split('/'));
+            return path;
+        };
+        await this.#downloadManager.Restore(this.PluginController);
+        const enabled = this.SettingsManager.OpenScope().Get<Check>(GlobalKey.CheckNewContent);
+        enabled.Subscribe(value => value ? this.#autoDownloadScheduler.Start() : this.#autoDownloadScheduler.Stop());
+        if (enabled.Value) await this.#autoDownloadScheduler.Start();
 
     }
 

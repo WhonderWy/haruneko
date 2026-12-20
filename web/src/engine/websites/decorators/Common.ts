@@ -592,6 +592,7 @@ export async function FetchImageAjax(this: MangaScraper, page: Page, priority: P
             headers['Origin'] = imageLink.protocol + '//' + Date.now().toString(36) + Math.random().toString(36);
             response = await Fetch(new Request(imageLink, { signal, headers }));
         }
+        if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status, retryAfter: response.headers.get('Retry-After') });
         return detectMimeType ? GetTypedData(await response.arrayBuffer()) : response.blob();
     }, priority, signal);
 }
@@ -636,6 +637,7 @@ export async function FetchImageElement(this: MangaScraper, page: Page, priority
             headers['Origin'] = imageLink.protocol + '//' + Date.now().toString(36) + Math.random().toString(36);
             response = await Fetch(new Request(imageLink, { signal, headers }));
         }
+        if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status, retryAfter: response.headers.get('Retry-After') });
         return detectMimeType ? GetTypedData(await response.arrayBuffer()) : response.blob();
     }, priority, signal);
 }
