@@ -1,6 +1,7 @@
 import type { StoreableMediaContainer, MediaItem } from './providers/MediaPlugin';
 import { Priority } from './taskpool/DeferredTask';
 import type { StorageController } from './StorageController';
+import type { ProxyManager } from './ProxyManager';
 import { type IObservable, Observable, ObservableArray } from './Observable';
 
 export const enum Status {
@@ -17,7 +18,7 @@ export class DownloadTask {
     public readonly ID = Symbol();
     public readonly Created = new Date();
 
-    constructor(public readonly Media: StoreableMediaContainer<MediaItem>, private readonly storageController: StorageController) {}
+    constructor(public readonly Media: StoreableMediaContainer<MediaItem>, private readonly storageController: StorageController, private readonly proxy?: ProxyManager) {}
 
     private errors = new ObservableArray<Error, typeof this>([], this);
     public get Errors(): IObservable<Error[], typeof this> {
@@ -50,7 +51,11 @@ export class DownloadTask {
         new Array(this.Media.Entries.Value.length - 1);
     }
 
-    public async Run(/* Target Directory / Archive ? */): Promise<void> {
+    public Run(): Promise<void> {
+        return this.proxy ? this.proxy.RunDownload(() => this.Download()) : this.Download();
+    }
+
+    private async Download(): Promise<void> {
 
         if(this.IsRunning) {
             return;

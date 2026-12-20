@@ -31,8 +31,6 @@ export const enum Key {
     ProxyType = 'proxy-type',
     ProxyHost = 'proxy-host',
     ProxyPort = 'proxy-port',
-    ProxyUsername = 'proxy-username',
-    ProxyPassword = 'proxy-password',
 }
 
 export async function Initialize(settingsManager: SettingsManager, frontends: IFrontendInfo[]): Promise<void> {
@@ -184,19 +182,8 @@ export async function Initialize(settingsManager: SettingsManager, frontends: IF
             Key.ProxyPort,
             R.Settings_Global_ProxyPort,
             R.Settings_Global_ProxyPortInfo,
-            1080, 1, 65535
-        ),
-        new Text(
-            Key.ProxyUsername,
-            R.Settings_Global_ProxyUsername,
-            R.Settings_Global_ProxyUsernameInfo,
-            ''
-        ),
-        new Secret(
-            Key.ProxyPassword,
-            R.Settings_Global_ProxyPassword,
-            R.Settings_Global_ProxyPasswordInfo,
-            ''
+            // Reject invalid ports in ProxyManager instead of connecting to a different port.
+            1080, 1, 65535, false
         ),
     );
 }

@@ -163,5 +163,10 @@ export const Settings = new UIClassicStore();
 class GlobalStore {
     #Locale = LoadSettingStore<string, Choice>(globalScopeSettings, GlobalKey.Language);
     Locale = $derived(GetLocale(this.#Locale.Value as LocaleID));
+    ProxyStatus = $state.raw(HakuNeko.ProxyManager.Status.Value);
+
+    constructor() {
+        HakuNeko.ProxyManager.Status.Subscribe(status => this.ProxyStatus = status);
+    }
 }
 export const GlobalSettings = new GlobalStore();

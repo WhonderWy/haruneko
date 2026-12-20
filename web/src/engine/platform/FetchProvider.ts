@@ -13,9 +13,6 @@ export function SetupFetchProvider(featureFlags: FeatureFlags) {
         .Configure(Runtime.Electron, () => new ElectronFetchProvider())
         .Create();
     instance.Initialize(featureFlags);
-}
-
-export function GetFetchProvider(): FetchProvider {
     return instance;
 }
 

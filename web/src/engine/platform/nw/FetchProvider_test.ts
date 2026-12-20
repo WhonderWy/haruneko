@@ -7,6 +7,8 @@ class TestFixture {
     public readonly mockFeatureFlags = {} as FeatureFlags;
     public readonly mockFetch = vi.fn().mockReturnValueOnce({ headers: { get: () => { } } });
     public readonly chromeFake = {
+        runtime: { lastError: undefined as chrome.runtime.LastError },
+        proxy: { settings: { set: vi.fn(), clear: vi.fn(), get: vi.fn() } },
         cookies: {
             getAll: vi.fn(),
         },
@@ -57,6 +59,46 @@ class TestFixture {
 }
 
 describe('FetchProvider', () => {
+    describe('ConfigureProxy', () => {
+        it('awaits the Chrome callback for setting and clearing the route', async () => {
+            const fixture = new TestFixture();
+            const { instance } = fixture.CreateTestee(false);
+            const { set, clear } = fixture.chromeFake.proxy.settings;
+            fixture.chromeFake.proxy.settings.get.mockImplementation((_, callback) => callback({
+                levelOfControl: 'controllable_by_this_extension', value: set.mock.calls[0][0].value
+            }));
+            const applied = vi.fn();
+            const update = instance.ConfigureProxy({ enabled: true, type: 'socks5', host: 'localhost', port: 1080 }).then(applied);
+            await Promise.resolve();
+            expect(applied).not.toHaveBeenCalled();
+            expect(set).toHaveBeenCalledWith({ value: {
+                mode: 'fixed_servers', rules: { singleProxy: { scheme: 'socks5', host: 'localhost', port: 1080 } }
+            } }, expect.any(Function));
+            set.mock.calls[0][1]();
+            await update;
+            const reset = instance.ConfigureProxy({ enabled: false });
+            expect(clear).toHaveBeenCalledWith({}, expect.any(Function));
+            clear.mock.calls[0][1]();
+            await reset;
+        });
+
+        it('propagates chrome.runtime.lastError', async () => {
+            const fixture = new TestFixture();
+            const { instance } = fixture.CreateTestee(false);
+            fixture.chromeFake.runtime.lastError = { message: 'permission denied' };
+            fixture.chromeFake.proxy.settings.set.mockImplementation((_, callback) => callback());
+            await expect(instance.ConfigureProxy({ enabled: true, type: 'socks5', host: 'localhost', port: 1080 })).rejects.toThrow('permission denied');
+        });
+
+        it('does not report success when policy overrides the requested route', async () => {
+            const fixture = new TestFixture();
+            const { instance } = fixture.CreateTestee(false);
+            const { set, get } = fixture.chromeFake.proxy.settings;
+            set.mockImplementation((_, callback) => callback());
+            get.mockImplementation((_, callback) => callback({ levelOfControl: 'not_controllable', value: { mode: 'direct' } }));
+            await expect(instance.ConfigureProxy({ enabled: true, type: 'socks5', host: 'localhost', port: 1080 })).rejects.toThrow('policy');
+        });
+    });
 
     describe('Initialize', () => {
 
