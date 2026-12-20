@@ -87,11 +87,20 @@
         HakuNeko.DownloadManager.Queue.Unsubscribe(taskQueueChanged);
     });
 
-    let downloadTask: DownloadTask = $derived(HakuNeko.DownloadManager.Queue.Value.find((task) => task.Media.IsSameAs(item)));
-    let downloadTaskStatus: Status = $derived(downloadTask?.Status.Value);
+    let tasks = $state.raw(HakuNeko.DownloadManager.Queue.Value);
+    let downloadTask: DownloadTask = $derived(tasks.find((task) => task.Media.IsSameAs(item)));
+    let downloadTaskStatus: Status = $state();
 
-    async function taskQueueChanged(_tasks: DownloadTask[]) {
-        // downloadTask is $derived and will automatically update
+    $effect(() => {
+        const task = downloadTask;
+        const update = () => downloadTaskStatus = task?.Status.Value;
+        update();
+        task?.Status.Subscribe(update);
+        return () => task?.Status.Unsubscribe(update);
+    });
+
+    function taskQueueChanged(items: DownloadTask[]) {
+        tasks = items;
     }
     HakuNeko.DownloadManager.Queue.Subscribe(taskQueueChanged);
 
@@ -133,10 +142,10 @@
             segments.push(SanitizeFileName(item.Parent.Parent.Title));
         }
         if(item.Parent) {
-            segments.push(SanitizeFileName(item.Parent.Title));
+            segments.push(SanitizeFileName(HakuNeko.DownloadManager.Policy.Title(item.Parent)));
         }
         const format = settings.Get<Choice>(GlobalKey.MangaExportFormat).Value;
-        let fileName = SanitizeFileName(item.Title);
+        let fileName = item.Title;
         if(format === MangaExportFormat.CBZ) {
             fileName += '.cbz';
         } else if(format === MangaExportFormat.PDF) {
@@ -144,8 +153,12 @@
         } else if(format === MangaExportFormat.EPUB) {
             fileName += '.epub';
         }
-        segments.push(fileName);
-        await CreateRemoteProcedureCallContract().ShowItemInFolder(directoryPath, ...segments);
+        segments.push(SanitizeFileName(fileName));
+        try {
+            await CreateRemoteProcedureCallContract().ShowItemInFolder(directoryPath, ...segments);
+        } catch (error) {
+            alert(error?.message ?? error);
+        }
     }
 </script>
 
@@ -180,7 +193,7 @@
             tooltipPosition="right"
             tooltipAlignment="end"
             iconDescription="Cancel"
-            onclick={() => addDownload(item as StoreableMediaContainer<MediaItem>)}
+            onclick={() => removeDownload(downloadTask)}
         >
             <PauseFuture fill="var(--cds-icon-secondary)" />
         </Button>
@@ -190,8 +203,8 @@
             kind="ghost"
             tooltipPosition="right"
             tooltipAlignment="end"
-            iconDescription="Cancel (paused)"
-            onclick={() => removeDownload(downloadTask)}
+            iconDescription="Resume"
+            onclick={() => HakuNeko.DownloadManager.Control('resume', downloadTask)}
         >
             <Pause fill="var(--cds-toggle-off)" />
         </Button>
@@ -211,8 +224,8 @@
         <Button
             size="small"
             kind="ghost"
-            iconDescription="Cancel (processing...)"
-            onclick={() => removeDownload(downloadTask)}
+            iconDescription="Saving download"
+            disabled
         >
             <VolumeFileStorage fill="var(--cds-support-info)" />
         </Button>
@@ -224,7 +237,7 @@
             tooltipAlignment="end"
             icon={EventIncident}
             iconDescription="Error: click to retry (detailed error in download tasks)"
-            onclick={() => downloadTask.Run()}
+            onclick={() => HakuNeko.DownloadManager.Control('retry', downloadTask)}
         />
     {:else if downloadTaskStatus === Status.Completed}
         <Button

@@ -15,13 +15,16 @@
         onUpdate: () => void;
     };
     let { job, taskerror = $bindable(), onUpdate }: Props  = $props();
+    let status = $state(Status.Queued);
+    let progress = $state(0);
 
 
     async function OnJobChangedCallback(
         _progress: number,
         changedJob: DownloadTask,
     ) {
-        job = changedJob;
+        progress = changedJob.Progress.Value;
+        status = changedJob.Status.Value;
     }
 
     async function OnJobStatusChangedCallback(
@@ -33,6 +36,7 @@
     }
 
     onMount(() => {
+        OnJobChangedCallback(job.Progress.Value, job);
         job.Status.Subscribe(OnJobStatusChangedCallback);
         job.Progress.Subscribe(OnJobChangedCallback);
     });
@@ -54,16 +58,16 @@
 <div class="task">
     <div class="progress">
         <ProgressBar
-            status={StatusIcons[job.Status.Value]}
+            status={StatusIcons[status]}
             size="sm"
-            value={job.Status.Value === Status.Processing
+            value={status === Status.Processing
                 ? 100
-                : job.Progress.Value * 100}
+                : progress * 100}
         >
             {#snippet labelChildren()}
                 <div class="label">
-                    {job.Media.Title}
-                    {#if job.Errors.Value.length > 0}
+                    {job.Media.Title} · {status}
+                    {#if status === Status.Failed && job.Errors.Value.length > 0}
                         <Button
                             kind="danger-ghost"
                             size="small"
@@ -80,6 +84,16 @@
         </ProgressBar>
     </div>
     <div class="action">
+        {#if status === Status.Queued}
+            <button onclick={() => HakuNeko.DownloadManager.Control('first', job)}>Move first</button>
+        {/if}
+        {#if status === Status.Queued || status === Status.Downloading}
+            <button onclick={() => HakuNeko.DownloadManager.Control('pause', job)}>Pause</button>
+        {:else if status === Status.Paused}
+            <button onclick={() => HakuNeko.DownloadManager.Control('resume', job)}>Resume</button>
+        {:else if status === Status.Failed}
+            <button onclick={() => HakuNeko.DownloadManager.Control('retry', job)}>Retry</button>
+        {/if}
         <Button
             kind="ghost"
             size="small"
@@ -96,7 +110,7 @@
 <style>
     .task {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) 3em;
+        grid-template-columns: minmax(0, 1fr) auto;
         gap: 1em;
         width: 100%;
         padding-left: 4em;

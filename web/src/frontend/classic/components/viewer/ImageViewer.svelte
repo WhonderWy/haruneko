@@ -29,12 +29,33 @@
     // others
     import { scrollSmoothly, scrollMagic, toggleFullScreen } from './utilities';
     import { dragscroll } from '@svelte-put/dragscroll';
+    import { seriesKey } from '../../../../engine/DownloadPolicy';
+
+    const policy = HakuNeko.DownloadManager.Policy;
+    let lastPage = $state(-1);
+    let saveTimer: ReturnType<typeof setTimeout>;
+    function remember(index: number) {
+        if (!item.Parent || index < 0) return;
+        lastPage = index;
+        const pref = policy.series[seriesKey(item.Parent)] ??= {};
+        Object.assign(pref, { page: index, chapter: item.Identifier, readAt: Date.now() });
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => policy.Save(), 400);
+    }
 
     onMount(() => {
         viewer.addEventListener('scroll', onScroll);
     });
+    $effect(() => {
+        const pref = item.Parent && policy.series[seriesKey(item.Parent)];
+        lastPage = pref?.chapter === item.Identifier && pref.page < entries.length ? pref.page : -1;
+    });
 
     onDestroy(() => {
+        if (saveTimer) {
+            clearTimeout(saveTimer);
+            void policy.Save();
+        }
         document.removeEventListener('keydown', onKeyDown);
         viewer?.removeEventListener('scroll', onScroll);
     });
@@ -127,6 +148,11 @@
     }
 
     async function onScroll() {
+        if (wide) {
+            const bounds = viewer.getBoundingClientRect();
+            const button = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)?.closest('button[data-page]');
+            if (button && viewer.contains(button)) remember(Number(button.getAttribute('data-page')));
+        }
         const scrollableHeight = viewer.scrollHeight - viewer.clientHeight;
         if (viewer.scrollTop >= scrollableHeight) {
             if (!autoNextItem) onNextItemCallback();
@@ -220,8 +246,10 @@
 
     {#each entries as content, index (index)}
         <button
+            data-page={index}
             onclick={() => {
                 currentImageIndex = index;
+                remember(index);
                 wide = true;
             }}
             in:send={{ key: index }}
@@ -236,6 +264,9 @@
         </button>
     {/each}
 </div>
+{#if !wide && lastPage >= 0}
+    <button class="resume-page" onclick={() => { currentImageIndex = lastPage; wide = true; }}>Resume page {lastPage + 1}</button>
+{/if}
 {#if autoNextItem && UI.selectedItemNext !== undefined}
     <div  style="z-index: 20000; position: fixed; bottom: 2em; right: 2em;" transition:fade>
         <InlineNotification
@@ -249,6 +280,7 @@
 {/if}
 
 <style>
+    .resume-page { position: absolute; inset: auto 1rem 1rem auto; padding: .6rem; cursor: pointer; z-index: 1; }
     button {
         all: unset;
         cursor: pointer;

@@ -7,6 +7,7 @@ import icon from '../../img/manga.webp';
 import { NotImplementedError } from '../Error';
 import { CreateChapterExportRegistry } from '../exporters/MangaExporterRegistry';
 import { Observable } from '../Observable';
+import { chapterNumber, seriesKey } from '../DownloadPolicy';
 import type { Tag } from '../Tags';
 
 const settingsKeyPrefix = 'plugin.';
@@ -163,6 +164,7 @@ export class Manga extends MediaContainer<Chapter> {
 export class Chapter extends StoreableMediaContainer<Page> {
 
     private readonly isStored = new Observable<boolean, Chapter>(false);
+    public OutputPath?: string;
 
     constructor(private readonly scraper: MangaScraper, parent: Manga, identifier: string, title: string, ...tags: Tag[]) {
         super(identifier, title, parent);
@@ -183,18 +185,31 @@ export class Chapter extends StoreableMediaContainer<Page> {
         const directory = settings.Get<Directory>(Key.MediaDirectory);
         await directory.EnsureAccess();
         let output = directory.Value;
+        const scanner = HakuNeko.DownloadDirectoryScanner;
+        const parts = scanner?.Path(this);
+        const format = settings.Get<Choice>(Key.MangaExportFormat).Value;
+        const policy = HakuNeko.DownloadManager?.Policy;
+        const title = policy?.Title(this.Parent) || this.Parent?.Title;
         if(settings.Get<Check>(Key.UseWebsiteSubDirectory).Value && this.Parent?.Parent) {
             const website = SanitizeFileName(this.Parent?.Parent?.Title);
             output = await output.getDirectoryHandle(website, { create: true });
         }
         if(this.Parent) {
-            const manga = SanitizeFileName(this.Parent?.Title);
+            const manga = SanitizeFileName(title);
             output = await output.getDirectoryHandle(manga, { create: true });
         }
 
         // TODO: Find more appropriate way to inject the storage dependency
         const registry = CreateChapterExportRegistry(this.Parent?.Parent['storageController']);
-        await registry[settings.Get<Choice>(Key.MangaExportFormat).Value].Export(resources, output, this.Title, this.Parent?.Title);
+        await scanner?.BeginExport(this);
+        await registry[format].Export(resources, output, this.Title, title, {
+            Number: chapterNumber(this.Title)?.toString(),
+            Volume: /\bvol(?:ume)?\.?\s*(\d+)/i.exec(this.Title)?.[1],
+            Web: this.Parent?.Parent?.URI?.href,
+            LanguageISO: policy?.series[seriesKey(this.Parent)]?.language
+        });
+        this.OutputPath = await scanner?.Record(this, output, parts, format);
+        this.isStored.Value = true;
     }
 }
 

@@ -9,6 +9,7 @@
     } from 'carbon-components-svelte';
 
     import BookmarkFilled from 'carbon-icons-svelte/lib/BookmarkFilled.svelte';
+    import DownloadAll from './DownloadAll.svelte';
     import UpdateNow from 'carbon-icons-svelte/lib/UpdateNow.svelte';
     import CopyLink from 'carbon-icons-svelte/lib/CopyLink.svelte';
     import DocumentImport from 'carbon-icons-svelte/lib/DocumentImport.svelte';
@@ -310,7 +311,11 @@
         </VirtualList>
     </div>
     <div id="MediaCount">
-        Medias : {filteredmedias.length}/{medias.length}
+        {#if UI.selectedPlugin === HakuNeko.BookmarkPlugin}
+            <DownloadAll compact />
+        {:else}
+            Medias : {filteredmedias.length}/{medias.length}
+        {/if}
     </div>
     <div
         role="separator"
@@ -327,7 +332,7 @@
         height: 100%;
         display: grid;
         grid-template-columns: 1fr 4px;
-        grid-template-rows: 2.2em 2.2em 2.2em 1fr 2em;
+        grid-template-rows: 2.2em 2.2em 2.2em 1fr minmax(2em, auto);
         gap: 0.3em 0.3em;
         grid-template-areas:
             'MediaTitle Empty'

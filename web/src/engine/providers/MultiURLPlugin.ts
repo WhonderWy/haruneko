@@ -1,5 +1,5 @@
-import { MediaContainer, type MediaChild } from './MediaPlugin';
-import type { Manga } from './MangaPlugin';
+import { MediaContainer } from './MediaPlugin';
+import { Manga } from './MangaPlugin';
 import type { PluginController } from '../PluginController';
 import { NotImplementedError } from '../Error';
 
@@ -18,8 +18,8 @@ export class MultiURLPlugin extends MediaContainer<Manga> {
 
     /**
      * Import multiple URLs, routing each to its corresponding plugin.
-     * @param urls New-line separated URLs
-     * @param onProgress Optional progress callback (imported, total)
+     * @param urls - New-line separated URLs
+     * @param onProgress - Optional progress callback (imported, total)
      * @returns Import result summary
      */
     public async ImportURLs(urls: string, onProgress?: (imported: number, total: number) => void): Promise<MultiURLImportResult> {
@@ -40,7 +40,7 @@ export class MultiURLPlugin extends MediaContainer<Manga> {
         for (let i = 0; i < urlLines.length; i++) {
             const url = urlLines[i];
             try {
-                const manga = await this.findMangaByURL(url);
+                const manga = await this.FindMangaByURL(url);
                 if (manga) {
                     // Check for duplicates
                     const isDuplicate = importedMangas.some(existing =>
@@ -71,14 +71,14 @@ export class MultiURLPlugin extends MediaContainer<Manga> {
         return result;
     }
 
-    private async findMangaByURL(url: string): Promise<Manga | null> {
+    private async FindMangaByURL(url: string): Promise<Manga | null> {
         for (const plugin of this.plugins.WebsitePlugins) {
             try {
                 const manga = await plugin.TryGetEntry(url);
-                if (manga) {
+                if (manga instanceof Manga) {
                     return manga;
                 }
-            } catch (error) {
+            } catch {
                 // Try next plugin
             }
         }

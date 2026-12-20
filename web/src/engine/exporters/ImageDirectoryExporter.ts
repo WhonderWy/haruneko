@@ -1,5 +1,6 @@
 import { MangaExporter } from './MangaExporter';
 import { SanitizeFileName } from '../StorageController';
+import { writeOutput } from './VerifiedOutput';
 import { TaskPool, Priority } from '../taskpool/TaskPool';
 
 export class ImageDirectoryExporter extends MangaExporter {
@@ -12,15 +13,10 @@ export class ImageDirectoryExporter extends MangaExporter {
         // TODO: delete all existing entries?
         const promises = [...sourceFileList].map(([ index, tempfile ]) => taskPool.Add(async () => {
             const { name, data } = await super.ReadTempImageData(tempfile, index, digits);
-            const file = await directory.getFileHandle(name, { create: true });
-            const stream = await file.createWritable();
-            try {
-                await stream.write(data);
-            } finally {
-                await stream.close();
-            }
+            await writeOutput(directory, name, data);
         }, Priority.Normal));
 
-        await Promise.all(promises);
+        const failed = (await Promise.allSettled(promises)).find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
     }
 }

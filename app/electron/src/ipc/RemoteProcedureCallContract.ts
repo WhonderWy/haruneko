@@ -4,6 +4,7 @@ import { app, session, shell, type WebContents } from 'electron';
 import type { Contract } from '../../../src/rpc/Contract';
 import type { IPC } from './InterProcessCommunication';
 import { Channels } from './InterProcessCommunicationChannels';
+import { outputPath } from '../../../src/DownloadOutput';
 
 export class RemoteProcedureCallContract implements Contract {
 
@@ -43,6 +44,8 @@ export class RemoteProcedureCallContract implements Contract {
     }
 
     public async ShowItemInFolder(rootPath: string, ...segments: string[]): Promise<void> {
-        shell.showItemInFolder(path.join(rootPath, ...segments));
+        const output = outputPath(rootPath, segments);
+        await fs.access(output);
+        shell.showItemInFolder(output);
     }
 }

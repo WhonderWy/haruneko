@@ -1,5 +1,5 @@
-import { DecoratableMangaScraper, Manga, Chapter, Page } from '../providers/MangaPlugin';
-import { Priority } from '../taskpool/DeferredTask';
+import { DecoratableMangaScraper, type Manga, type Chapter, type Page } from '../providers/MangaPlugin';
+import type { Priority } from '../taskpool/DeferredTask';
 import { Tags } from '../Tags';
 import Futabanet from './Futabanet';
 

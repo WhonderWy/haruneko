@@ -28,10 +28,11 @@ const defaultBookmarkFileType: FilePickerAcceptType = {
 };
 
 export class BookmarkPlugin extends MediaContainer<Bookmark> {
+    public readonly Ready: Promise<void>;
 
     constructor(private readonly storage: StorageController, private readonly plugins: PluginController, private readonly fileIO: InteractiveFileContentProvider) {
         super('bookmarks', 'Bookmarks');
-        this.Load();
+        this.Ready = this.Load();
     }
 
     private readonly OnUpdatedChangedCallback = (_: Date, sender: Bookmark) => {
@@ -124,6 +125,30 @@ export class BookmarkPlugin extends MediaContainer<Bookmark> {
                 throw error;
             }
         }
+    }
+
+    public async Merge(entries: unknown[]) {
+        const converted = entries.map(value => {
+            const bookmark = ConvertToSerializedBookmark(value);
+            if (typeof bookmark.Title !== 'string' || typeof bookmark.Media.ProviderID !== 'string' || typeof bookmark.Media.EntryID !== 'string'
+                || !Number.isFinite(bookmark.Created) || !Number.isFinite(bookmark.Updated)) throw new Error('Invalid bookmark');
+            return this.Deserialize(bookmark);
+        });
+        for (const bookmark of converted) {
+            if (!this.IsBookmarked(bookmark)) {
+                await this.storage.SavePersistent(this.Serialize(bookmark), Store.Bookmarks, bookmark.StorageKey);
+                this.entries.Push(bookmark);
+            }
+        }
+    }
+
+    public async Migrate(from: Bookmark, to: Bookmark) {
+        if (from === to || to.IsOrphaned) throw new Error('Choose another available bookmark');
+        if (from.InfoID && !to.InfoID) to.LinkTracker(from.Tracker, from.InfoID);
+        const oldFlags = await this.storage.LoadPersistent<unknown[]>(Store.Itemflags, from.StorageKey) ?? [];
+        const newFlags = await this.storage.LoadPersistent<unknown[]>(Store.Itemflags, to.StorageKey) ?? [];
+        await this.storage.SavePersistent([...newFlags, ...oldFlags], Store.Itemflags, to.StorageKey);
+        await this.Remove(from);
     }
 
     private Serialize(bookmark: Bookmark): BookmarkSerialized {

@@ -39,6 +39,9 @@ const VersionUpgrades = [
         db.createObjectStore(Store.DownloadSchedule);
         db.createObjectStore(Store.DownloadedChapters);
     },
+    function V7(db: IDBDatabase) {
+        db.createObjectStore(Store.Downloads);
+    },
 ];
 
 const Version = VersionUpgrades.length;
@@ -76,18 +79,26 @@ export class StorageControllerBrowser implements StorageController {
             query.onsuccess = () => resolve(/*query.result*/);
             query.onerror = () => reject(query.error);
         }));
-        tx.oncomplete = () => db.close();
+        const committed = new Promise<void>((resolve, reject) => {
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+        }).finally(() => db.close());
         tx.commit();
-        await Promise.all(promises);
+        await Promise.all([...promises, committed]);
     }
 
     private async LoadIDB<T>(store: UnitedStore, key?: string): Promise<T> {
         const db = await this.Connect();
         const tx = db.transaction(store, 'readonly');
         const bucket = tx.objectStore(store);
+        // Older releases stored each chapter under its own IDB key. getAll alone loses those IDs.
+        const keyed = !key && (store === Store.DownloadFailures || store === Store.DownloadSchedule || store === Store.DownloadedChapters);
+        const keys = keyed ? bucket.getAllKeys() : undefined;
         const query = key ? bucket.get(key) : bucket.getAll();
         const promise = new Promise<T>((resolve, reject) => {
-            query.onsuccess = () => resolve(query.result as T);
+            query.onsuccess = () => resolve(keys
+                ? Object.fromEntries(keys.result.map((id, index) => [id, query.result[index]])) as T
+                : query.result as T);
             query.onerror = () => reject(query.error);
         });
         tx.oncomplete = () => db.close();
@@ -123,6 +134,19 @@ export class StorageControllerBrowser implements StorageController {
         //                  chrome.storage.local.get(key, data => data[key]);
         //return JSON.parse(localStorage.getItem(`${store}.${key}`)) as T;
         return this.LoadIDB(store, key);
+    }
+
+    public async ListPersistentKeys(store: Store): Promise<string[]> {
+        const db = await this.Connect();
+        try {
+            const query = db.transaction(store).objectStore(store).getAllKeys();
+            return await new Promise<string[]>((resolve, reject) => {
+                query.onsuccess = () => resolve(query.result.filter(key => typeof key === 'string'));
+                query.onerror = () => reject(query.error);
+            });
+        } finally {
+            db.close();
+        }
     }
 
     public async RemovePersistent(store: Store, ...keys: string[]): Promise<void> {

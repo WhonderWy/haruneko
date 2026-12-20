@@ -19,17 +19,20 @@ export default class RemoteProcedureCallContract implements IRemoteProcedureCall
     }
 
     public async ShowItemInFolder(path: string, ...segments: string[]): Promise<void> {
-        await this.ipc.Send(Channels.RemoteProcedureCallContract.OpenPath, path, ...segments);
+        if (!await this.ipc.Invoke(Channels.RemoteProcedureCallContract.OpenPath, path, ...segments)) throw new Error('Unable to reveal download');
+    }
+
+    public async Output(root: string, command: string, segments: string[]) {
+        const free = await this.ipc.Invoke(Channels.RemoteProcedureCallContract.Output, root, command, segments);
+        if (!Number.isFinite(free)) throw new Error('Check the desktop folder and post-command settings');
+        return free;
     }
 
     public async DownloadAllSmart(): Promise<void> {
         try {
             const hakuNeko = globalThis.HakuNeko;
             if (hakuNeko) {
-                // Scan download directory first
-                await hakuNeko.DownloadDirectoryScanner.scan();
-                // Then run smart download all
-                await hakuNeko.AutoDownloadScheduler.checkAndDownload();
+                await hakuNeko.AutoDownloadScheduler.CheckAndDownload();
             }
         } catch (error) {
             console.error('DownloadAllSmart RPC error:', error);

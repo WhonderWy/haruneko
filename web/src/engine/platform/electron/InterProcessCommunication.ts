@@ -61,6 +61,7 @@ class IPC {
     Invoke(channel: Channels.RemoteProcedureCallManager.Stop): Promise<void>;
     Invoke(channel: Channels.RemoteProcedureCallManager.Restart, port: number, secret: string): Promise<void>;
     Invoke(channel: Channels.RemoteProcedureCallContract.OpenPath, path: string, ...segments: string[]): Promise<void>;
+    Invoke(channel: Channels.RemoteProcedureCallContract.Output, root: string, command: string, segments: string[]): Promise<number>;
 
     /**
      * Send a request to the _Main_ process handled by `IPC.Handle(channel, callback)`.

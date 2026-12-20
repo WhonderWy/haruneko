@@ -11,23 +11,27 @@
     import { fade } from 'svelte/transition';
     import {Store as UI } from '../../stores/Stores.svelte';
     import MediaIcon from '../../../../img/media.webp';
+    import DownloadAll from '../DownloadAll.svelte';
     import type { Bookmark } from '../../../../engine/providers/Bookmark';
     import type {
         MediaContainer,
         MediaItem,
     } from '../../../../engine/providers/MediaPlugin';
     async function selectBookmark(bookmark: Bookmark) {
+        const progress = HakuNeko.DownloadManager.Policy.series[bookmark.StorageKey];
+        if (progress?.chapter && !bookmark.Entries.Value.length) await bookmark.Update();
         let unFlaggedContent = await bookmark.GetUnflaggedContent();
         UI.selectedPlugin = HakuNeko.BookmarkPlugin;
         UI.selectedMedia = bookmark;
-        UI.selectedItem = unFlaggedContent[
+        UI.selectedItem = (bookmark.Entries.Value.find(entry => 'Identifier' in entry && entry.Identifier === progress?.chapter) ?? unFlaggedContent[
             unFlaggedContent.length - 1
-        ] as MediaContainer<MediaItem>;
+        ]) as MediaContainer<MediaItem>;
     }
 </script>
 
 <div in:fade>
     <Box>
+    <DownloadAll />
     <Stack orientation="horizontal" wrap="wrap" gap={3}>
         {#each window.HakuNeko.BookmarkPlugin.Entries.Value as bookmark (bookmark)}
             <Card horizontal clickable style="width: 16em" on:click={() => selectBookmark(bookmark)}>
