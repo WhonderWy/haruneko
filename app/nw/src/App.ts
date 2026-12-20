@@ -1,7 +1,8 @@
 import { Command } from 'commander';
-import { IPC } from './ipc/InterProcessCommunication';
+import { Channels, IPC } from './ipc/InterProcessCommunication';
 import { RPCServer } from '../../src/rpc/Server';
 import { RemoteProcedureCallContract } from './ipc/RemoteProcedureCallContract';
+import { downloadOutput } from '../../src/DownloadOutput';
 import { RemoteProcedureCallManager } from './ipc/RemoteProcedureCallManager';
 
 type CLIOptions = {
@@ -32,21 +33,19 @@ function GetDefaultURL(): string | undefined {
 async function OpenWindow() {
     const argv = ParseCLI();
     const ipc = new IPC();
-    const rpc = new RPCServer('/hakuneko', new RemoteProcedureCallContract(ipc));
+    const contract = new RemoteProcedureCallContract(ipc);
+    ipc.Handle(Channels.RemoteProcedureCallContract.OpenPath, async (root, ...parts) => {
+        await contract.ShowItemInFolder(root, ...parts);
+        return true;
+    });
+    ipc.Handle(Channels.RemoteProcedureCallContract.Output, downloadOutput);
+    const rpc = new RPCServer('/hakuneko', contract);
     new RemoteProcedureCallManager(rpc, ipc);
 
     const url = argv.origin ?? GetDefaultURL() ?? 'about:blank';
 
-    // Listen for the web page tab being created and cache its ID
-    const tabCreatedListener = (tab: chrome.tabs.Tab) => {
-        if (tab.url?.startsWith(url)) {
-            ipc.SetTabId(tab.id);
-            chrome.tabs.onCreated.removeListener(tabCreatedListener);
-        }
-    };
-    chrome.tabs.onCreated.addListener(tabCreatedListener);
-
-    const win = await new Promise<NWJS_Helpers.win>((resolve, reject) => nw.Window.open(url, {
+    // Attach IPC before navigating so the first page load has its NW.js context and tab binding.
+    const win = await new Promise<NWJS_Helpers.win>((resolve, reject) => nw.Window.open('about:blank', {
         id: 'hakuneko',
         show: url ? false : true,
         frame: url ? false : true,
@@ -56,6 +55,13 @@ async function OpenWindow() {
         position: 'center',
         //title: 'HakuNeko',
     }, win => win ? resolve(win) : reject()));
+
+    // NW exposes the backing Chrome window here. onCreated can fire before the tab has a URL.
+    const { cWindow } = win as NWJS_Helpers.win & { cWindow: chrome.windows.Window };
+    const tabId = cWindow.tabs?.[0]?.id ?? (await chrome.tabs.query({ windowId: cWindow.id }))[0]?.id;
+    if (tabId === undefined) throw new Error('Could not identify the application tab');
+    ipc.SetTabId(tabId, new URL(url).origin);
+    await chrome.tabs.update(tabId, { url });
 
     if(!url) {
         win.showDevTools();

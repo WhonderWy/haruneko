@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { MangaExporter } from './MangaExporter';
 import { SanitizeFileName } from '../StorageController';
+import { verifyArchive, writeOutput } from './VerifiedOutput';
 
 export class ElectronicPublicationExporter extends MangaExporter {
 
@@ -195,7 +196,8 @@ export class ElectronicPublicationExporter extends MangaExporter {
         const toc = this.CreateTableOfContent(chapterTitle);
         const opf = this.CreatePackageFile(uid, chapterTitle, 'UND');
 
-        const promises = new Array(sourceFileList.size).fill(null).map(async (_, index) => {
+        // Reading order in the spine and table of contents follows insertion order.
+        for (let index = 0; index < sourceFileList.size; index++) {
             const page = index + 1;
             const pageFileName = page + '.xhtml';
             const { name: imageFileName, data } = await super.ReadTempImageData(sourceFileList.get(index), index, digits);
@@ -206,17 +208,14 @@ export class ElectronicPublicationExporter extends MangaExporter {
             ncx.add(page, pageFileName);
             toc.add(page, pageFileName);
             opf.add(page, pageFileName, imageFileName, data.type);
-        });
-
-        await Promise.all(promises);
+        }
 
         oebps.file('toc.ncx', ncx.serialize(), { compression: 'DEFLATE' });
         oebps.file('toc.xhtml', toc.serialize(), { compression: 'DEFLATE' });
         oebps.file('content.opf', opf.serialize(), { compression: 'DEFLATE' });
 
-        const file = await targetDirectory.getFileHandle(SanitizeFileName(chapterTitle + '.epub'), { create: true });
-        const stream = await file.createWritable();
-        await stream.write(await zip.generateAsync({ type: 'blob' }));
-        await stream.close();
+        const blob = await zip.generateAsync({ type: 'blob' });
+        await verifyArchive(blob, sourceFileList.size);
+        await writeOutput(targetDirectory, SanitizeFileName(chapterTitle + '.epub'), blob);
     }
 }

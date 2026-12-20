@@ -19,6 +19,7 @@ export namespace Channels {
     export enum RemoteProcedureCallContract {
         LoadMediaContainerFromURL = 'RemoteProcedureCallContract::LoadMediaContainerFromURL',
         OpenPath = 'RemoteProcedureCallContract::OpenPath',
+        Output = 'RemoteProcedureCallContract::Output',
     };
 }
 
@@ -30,32 +31,54 @@ export class IPC {
     private readonly messageHandlers = new Map<string, MessageCallback>;
     private readonly requestHandlers = new Map<string, RequestCallback>;
     private tabId: number | null = null;
+    private origin: string | null = null;
 
     constructor() {
-        chrome.runtime.onMessage.addListener(this.OnMessage.bind(this));
+        chrome.runtime.onMessage.addListener((message, sender, respond) => {
+            if (!this.messageHandlers.has(message.channel) && !this.requestHandlers.has(message.channel)) return false;
+            void this.OnMessage(message, sender, respond);
+            // Keep the response channel alive while the native operation is pending.
+            return true;
+        });
     }
 
-    public SetTabId(tabId: number) {
+    public SetTabId(tabId: number, origin: string) {
         this.tabId = tabId;
+        this.origin = origin;
     }
 
-    private async OnMessage(message: Payload, _sender: chrome.runtime.MessageSender, sendResponse: (response?: JSONElement) => void): Promise<void> {
+    private async IsMainDocument(sender: chrome.runtime.MessageSender) {
+        if (this.tabId === null || sender.frameId !== 0 || sender.origin !== this.origin) return false;
+        if (sender.tab) return sender.tab.id === this.tabId;
+        // NW.js extension messages can omit sender.tab. Verify the active document instead.
+        if (!sender.documentId) return false;
+        const frame = await chrome.webNavigation.getFrame({ tabId: this.tabId, frameId: 0 });
+        return frame?.documentId === sender.documentId;
+    }
+
+    private async OnMessage(message: Payload, sender: chrome.runtime.MessageSender, sendResponse: (response?: JSONElement) => void): Promise<void> {
         try {
+            if (message.channel === Channels.RemoteProcedureCallContract.Output || message.channel === Channels.RemoteProcedureCallContract.OpenPath) {
+                if (!await this.IsMainDocument(sender)) throw new Error('Download actions require the main application window');
+            }
             if (this.messageHandlers.has(message.channel)) {
                 const handle = <MessageCallback>this.messageHandlers.get(message.channel);
                 await handle(...message.parameters);
+                sendResponse();
+                return;
             }
             if (this.requestHandlers.has(message.channel)) {
                 const handle = <RequestCallback>this.requestHandlers.get(message.channel);
                 sendResponse(await handle(...message.parameters));
+                return;
             }
             console.warn('No appropriate handler registered for:', message.channel);
         } catch (error) {
-            console.warn(error);
+            sendResponse({ error: String(error) });
         }
     }
 
-    On(channel: never, callback: never): never;
+    On(channel: never, callback: never): void;
 
     /**
      * Register a {@link callback} to handle a message from the _Web_ context via `IPC.Send(channel, ...parameters)`.
@@ -79,6 +102,8 @@ export class IPC {
     }
 
     Handle(channel: Channels.RemoteProcedureCallManager.Stop, callback: () => Promise<undefined>): void;
+    Handle(channel: Channels.RemoteProcedureCallContract.OpenPath, callback: (root: string, ...parts: string[]) => Promise<boolean>): void;
+    Handle(channel: Channels.RemoteProcedureCallContract.Output, callback: (root: string, command: string, segments: string[]) => Promise<number>): void;
     Handle(channel: Channels.RemoteProcedureCallManager.Restart, callback: (port: number, secret: string) => Promise<undefined>): void;
 
     /**
@@ -99,6 +124,6 @@ export class IPC {
         if (this.tabId === null) {
             throw new Error('Tab ID not set');
         }
-        return new Promise<TReturn | undefined>(resolve => chrome.tabs.sendMessage<Payload, TReturn>(this.tabId, { channel, parameters }, resolve));
+        return chrome.tabs.sendMessage<Payload, TReturn>(this.tabId, { channel, parameters });
     }
 }

@@ -61,7 +61,8 @@ export class RPCServer {
     private HandleRequest(request: IncomingMessage, response: ServerResponse) {
         try {
             // Allow requests with no origin (e.g., from extensions or curl)
-            if(request.headers.origin && !this.allowedOrigins.some(pattern => pattern.test(request.headers.origin))) {
+            const origin = request.headers.origin;
+            if(origin && !this.allowedOrigins.some(pattern => pattern.test(origin))) {
                 throw new AccessDeniedError(`Requests with origin '${request.headers.origin}' are not allowed!`);
             }
 
@@ -100,7 +101,7 @@ export class RPCServer {
                             error = { code: -32601, message: 'Method not found' };
                         }
                     } catch(e) {
-                        error = { code: -32000, message: e.message };
+                        error = { code: -32000, message: e instanceof Error ? e.message : String(e) };
                     }
 
                     const responseObj = {
@@ -126,7 +127,7 @@ export class RPCServer {
             response.end(JSON.stringify({
                 jsonrpc: '2.0',
                 id: null,
-                error: { code: -32000, message: error.message }
+                error: { code: -32000, message: error instanceof Error ? error.message : String(error) }
             }));
         }
     }

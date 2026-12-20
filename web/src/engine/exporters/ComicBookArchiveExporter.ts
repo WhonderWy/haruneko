@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { MangaExporter } from './MangaExporter';
+import { verifyArchive, writeOutput } from './VerifiedOutput';
 import { SanitizeFileName } from '../StorageController';
 
 export class ComicBookArchiveExporter extends MangaExporter {
@@ -7,7 +8,7 @@ export class ComicBookArchiveExporter extends MangaExporter {
     private readonly xmlParser = new DOMParser();
     private readonly xmlSerializer = new XMLSerializer();
 
-    private CreateComicInfo(title: string, series: string) {
+    private CreateComicInfo(title: string, series: string, count: number, metadata: Record<string, string>) {
         const xml = this.xmlParser.parseFromString(`<?xml version="1.0" encoding="UTF-8"?>
             <ComicInfo>
                 <Title></Title>
@@ -17,24 +18,29 @@ export class ComicBookArchiveExporter extends MangaExporter {
 
         xml.querySelector('Title').textContent = title;
         xml.querySelector('Series').textContent = series;
+        for (const [key, value] of Object.entries({ ...metadata, PageCount: String(count) })) {
+            if (!value) continue;
+            const element = xml.createElement(key);
+            element.textContent = value;
+            xml.documentElement.append(element);
+        }
 
         return this.xmlSerializer.serializeToString(xml);
     }
 
-    public override async Export(sourceFileList: Map<number, string>, targetDirectory: FileSystemDirectoryHandle, chapterTitle: string, mangaTitle?: string): Promise<void> {
+    public override async Export(sourceFileList: Map<number, string>, targetDirectory: FileSystemDirectoryHandle, chapterTitle: string, mangaTitle?: string, metadata = {}): Promise<void> {
         const zip = new JSZip();
         const digits = sourceFileList.size.toString().length;
 
-        zip.file('ComicInfo.xml', this.CreateComicInfo(chapterTitle, mangaTitle ?? chapterTitle), { compression: 'DEFLATE' });
+        zip.file('ComicInfo.xml', this.CreateComicInfo(chapterTitle, mangaTitle ?? chapterTitle, sourceFileList.size, metadata), { compression: 'DEFLATE' });
 
         for(const [ index, tempfile ] of sourceFileList) {
             const { name, data } = await super.ReadTempImageData(tempfile, index, digits);
             zip.file(name, data, { compression: 'STORE' });
         }
 
-        const file = await targetDirectory.getFileHandle(SanitizeFileName(chapterTitle + '.cbz'), { create: true });
-        const stream = await file.createWritable();
-        await stream.write(await zip.generateAsync({ type: 'blob' }));
-        await stream.close();
+        const blob = await zip.generateAsync({ type: 'blob' });
+        await verifyArchive(blob, sourceFileList.size);
+        await writeOutput(targetDirectory, SanitizeFileName(chapterTitle + '.cbz'), blob);
     }
 }

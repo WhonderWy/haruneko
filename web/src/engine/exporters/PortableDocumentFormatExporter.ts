@@ -1,6 +1,7 @@
 import PDFDocument from 'pdfkit';
 import { MangaExporter } from './MangaExporter';
 import { SanitizeFileName } from '../StorageController';
+import { writeOutput } from './VerifiedOutput';
 import { Priority, TaskPool } from '../taskpool/TaskPool';
 import { ConvertBitmap } from '../transformers/ImageConverter';
 
@@ -30,16 +31,17 @@ export class PortableDocumentFormatExporter extends MangaExporter {
     }
 
     public override async Export(sourceFileList: Map<number, string>, targetDirectory: FileSystemDirectoryHandle, chapterTitle: string, _mangaTitle?: string): Promise<void> {
-        const file = await targetDirectory.getFileHandle(SanitizeFileName(chapterTitle + '.pdf'), { create: true });
-        const stream = await file.createWritable();
         const pdf = new PDFDocument({
             autoFirstPage: false,
             compress: false,
             margin: 0,
         });
-        pdf.on('data', (bytes: Uint8Array<ArrayBuffer>) => stream.write(bytes));
-        pdf.once('error', () => stream.close());
-        pdf.once('end', () => stream.close());
+        const chunks: BlobPart[] = [];
+        pdf.on('data', (bytes: Uint8Array<ArrayBuffer>) => chunks.push(bytes));
+        const finished = new Promise<void>((resolve, reject) => {
+            pdf.once('error', reject);
+            pdf.once('end', resolve);
+        });
 
         for(const { width, height, data } of await this.PrepareImages(sourceFileList)) {
             const pageHeight = height * pageWidth / width;
@@ -54,5 +56,9 @@ export class PortableDocumentFormatExporter extends MangaExporter {
         }
 
         pdf.end();
+        await finished;
+        const blob = new Blob(chunks, { type: 'application/pdf' });
+        if (!(await blob.slice(-1024).text()).includes('%%EOF')) throw new Error('Incomplete PDF');
+        await writeOutput(targetDirectory, SanitizeFileName(chapterTitle + '.pdf'), blob);
     }
 }

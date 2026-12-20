@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron';
 import type { ProxyConfig } from '../../../src/ProxyConfig';
-import type { Channels } from './InterProcessCommunicationChannels';
+import { Channels } from './InterProcessCommunicationChannels';
 
 export class IPC {
 
@@ -53,6 +53,8 @@ export class IPC {
     Handle(channel: Channels.RemoteBrowserWindowController.SetProxy, callback: (proxyConfig: ProxyConfig) => Promise<void>): void;
     // RemoteProcedureCallManager
     Handle(channel: Channels.RemoteProcedureCallManager.Stop, callback: () => Promise<void>): void;
+    Handle(channel: Channels.RemoteProcedureCallContract.OpenPath, callback: (path: string, ...segments: string[]) => Promise<void>): void;
+    Handle(channel: Channels.RemoteProcedureCallContract.Output, callback: (root: string, command: string, segments: string[]) => Promise<number>): void;
     Handle(channel: Channels.RemoteProcedureCallManager.Restart, callback: (port: number, secret: string) => Promise<void>): void;
 
     /**
@@ -60,7 +62,14 @@ export class IPC {
      * The sender receives a response with the result from the {@link callback}.
      */
     public Handle<TParameters extends JSONArray, TReturn extends JSONElement>(channel: string, callback: (...parameters: TParameters) => TReturn | PromiseLike<TReturn>): void {
-        ipcMain.handle(channel, (_, ...args: TParameters) => callback(...args));
+        ipcMain.handle(channel, (event, ...args: TParameters) => {
+            if (channel === Channels.RemoteProcedureCallContract.Output || channel === Channels.RemoteProcedureCallContract.OpenPath) {
+                if (event.sender !== this.webContents || event.senderFrame !== this.webContents.mainFrame) {
+                    throw new Error('Download actions require the main application window');
+                }
+            }
+            return callback(...args);
+        });
     }
 
     Invoke(channel: never, ...parameters: never): never;

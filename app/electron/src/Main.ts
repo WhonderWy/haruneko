@@ -12,6 +12,8 @@ import { RemoteBrowserWindowController } from './ipc/RemoteBrowserWindow';
 import { RPCServer } from '../../src/rpc/Server';
 import { RemoteProcedureCallManager } from './ipc/RemoteProcedureCallManager';
 import { RemoteProcedureCallContract } from './ipc/RemoteProcedureCallContract';
+import { downloadOutput } from '../../src/DownloadOutput';
+import { Channels } from './ipc/InterProcessCommunicationChannels';
 process.env['ELECTRON_DISABLE_SECURITY_WARNINGS'] = 'true';
 
 type CLIOptions = {
@@ -111,7 +113,10 @@ async function OpenWindow(): Promise<void> {
 
         new Logger(win.webContents);
         const ipc = new IPC(win.webContents);
-        const rpc = new RPCServer('/hakuneko', new RemoteProcedureCallContract(ipc, win.webContents));
+        const contract = new RemoteProcedureCallContract(ipc, win.webContents);
+        ipc.Handle(Channels.RemoteProcedureCallContract.OpenPath, contract.ShowItemInFolder.bind(contract));
+        ipc.Handle(Channels.RemoteProcedureCallContract.Output, downloadOutput);
+        const rpc = new RPCServer('/hakuneko', contract);
         new RemoteProcedureCallManager(rpc, ipc);
         new FetchProvider(ipc, win.webContents);
         new RemoteBrowserWindowController(ipc);

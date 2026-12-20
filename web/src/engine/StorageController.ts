@@ -9,11 +9,13 @@ export const enum Store {
     DownloadFailures = 'DownloadFailures',
     DownloadSchedule = 'DownloadSchedule',
     DownloadedChapters = 'DownloadedChapters',
+    Downloads = 'Downloads',
 }
 
 export interface StorageController {
     SavePersistent<T>(value: T, store: Store, key?: string): Promise<void>;
     LoadPersistent<T>(store: Store, key?: string): Promise<T>;
+    ListPersistentKeys?(store: Store): Promise<string[]>;
     RemovePersistent(store: Store, ...keys: string[]): Promise<void>;
     SaveTemporary<T>(value: T): Promise<string>;
     LoadTemporary<T>(key: string): Promise<T>;

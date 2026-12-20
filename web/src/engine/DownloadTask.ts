@@ -2,6 +2,7 @@ import type { StoreableMediaContainer, MediaItem } from './providers/MediaPlugin
 import { Priority } from './taskpool/DeferredTask';
 import type { StorageController } from './StorageController';
 import type { ProxyManager } from './ProxyManager';
+import type { DownloadPages } from './DownloadPages';
 import { type IObservable, Observable, ObservableArray } from './Observable';
 
 export const enum Status {
@@ -18,7 +19,27 @@ export class DownloadTask {
     public readonly ID = Symbol();
     public readonly Created = new Date();
 
-    constructor(public readonly Media: StoreableMediaContainer<MediaItem>, private readonly storageController: StorageController, private readonly proxy?: ProxyManager) {}
+    public Saving = false;
+    public Manual = false;
+    constructor(public readonly Media: StoreableMediaContainer<MediaItem>, private readonly storageController: StorageController, private readonly proxy?: ProxyManager, public readonly Pages?: DownloadPages) {}
+
+    public Pause() {
+        if (this.status.Value === Status.Downloading) this.Abort();
+        if (this.status.Value === Status.Queued) this.status.Value = Status.Paused;
+    }
+
+    public Resume() {
+        if ([Status.Paused, Status.Failed, Status.Completed].includes(this.status.Value)) {
+            this.errors.Value = [];
+            this.Saving = false;
+            this.status.Value = Status.Queued;
+        }
+    }
+
+    public Fail(error: Error) {
+        this.errors.Push(error);
+        this.status.Value = Status.Failed;
+    }
 
     private errors = new ObservableArray<Error, typeof this>([], this);
     public get Errors(): IObservable<Error[], typeof this> {
@@ -48,7 +69,7 @@ export class DownloadTask {
      * @throws {@link RangeError} if the media entries are empty
      */
     private AssertMediaEntries() {
-        new Array(this.Media.Entries.Value.length - 1);
+        if (!this.Media.Entries.Value.length) throw new RangeError('No pages found');
     }
 
     public Run(): Promise<void> {
@@ -61,59 +82,47 @@ export class DownloadTask {
             return;
         }
         this.errors.Value = [];
+        this.Saving = false;
         this.status.Value = Status.Downloading;
         this.UpdateProgress(0);
 
         const resourcemap = new Map<number, string>();
+        const cancellator = new AbortController();
         try {
-            const cancellator = new AbortController();
             this.Abort = cancellator.abort.bind(cancellator);
             await this.Media.Update();
             this.AssertMediaEntries();
-            const promises = this.Media.Entries.Value.map(async (item, index: number) => {
-                try {
-                    const data = await item.Fetch(Priority.Low, cancellator.signal);
-                    const resource = await this.storageController.SaveTemporary(data);
-                    resourcemap.set(index, resource);
-                    this.UpdateProgress(resourcemap.size);
-                } catch(error) {
-                    this.errors.Push(error instanceof Error ? error : new Error(error?.toString()));
-                    // TODO: Abort all other pending downloads or keep running?
-                    throw error;
-                }
-            });
-            await Promise.allSettled(promises);
+            if (this.Pages) {
+                await this.Pages.Fetch(this.Media.Entries.Value, cancellator.signal, resourcemap, () => this.UpdateProgress(resourcemap.size));
+            } else {
+                await Promise.allSettled(this.Media.Entries.Value.map(async (item, index: number) => {
+                    try {
+                        const data = await item.Fetch(Priority.Low, cancellator.signal);
+                        const resource = await this.storageController.SaveTemporary(data);
+                        resourcemap.set(index, resource);
+                        this.UpdateProgress(resourcemap.size);
+                    } catch(error) {
+                        this.errors.Push(error instanceof Error ? error : new Error(error?.toString()));
+                    }
+                }));
+            }
+            cancellator.signal.throwIfAborted();
             if(this.errors.Value.length === 0) {
+                this.Saving = true;
                 this.UpdateProgress(-1 * this.Media.Entries.Value.length);
                 this.status.Value = Status.Processing;
-                await this.Media.Store(resourcemap);
+                await this.Media.Store(new Map([...resourcemap].sort(([a], [b]) => a - b)));
             }
         } catch(error) {
-            this.errors.Push(error instanceof Error ? error : new Error(error.toString()));
+            if (!cancellator.signal.aborted) this.errors.Push(error instanceof Error ? error : new Error(String(error)));
         } finally {
-            await this.storageController.RemoveTemporary(...resourcemap.values());
+            const paused = cancellator.signal.aborted && !this.Saving;
+            try {
+                if (!this.Pages && resourcemap.size) await this.storageController.RemoveTemporary(...resourcemap.values());
+                if (this.Pages && !paused && !this.errors.Value.length) await this.Pages.Clear();
+            } catch (error) { console.warn('Page cleanup failed', error); }
             this.UpdateProgress(resourcemap.size);
-            this.status.Value = this.errors.Value.length > 0 ? Status.Failed : Status.Completed;
-            // keep track of failed downloads to prevent batch retries within the configured cooldown window, manual retries bypass this state
-            const downloadManager = (globalThis as any).HakuNeko?.DownloadManager;
-            if( downloadManager ) {
-                if( this.status.Value === Status.Failed ) {
-                    downloadManager.recordDownloadFailure( this );
-                } else {
-                    downloadManager.clearDownloadFailure( this );
-                }
-
-                // Report to smart scheduler
-                const downloadScheduler = (globalThis as any).HakuNeko?.DownloadScheduler;
-                if (downloadScheduler) {
-                    const downloadKey = downloadManager.getDownloadKey(this);
-                    if (this.status.Value === Status.Failed) {
-                        downloadScheduler.markFailed(downloadKey);
-                    } else {
-                        downloadScheduler.markDownloaded(downloadKey);
-                    }
-                }
-            }
+            this.status.Value = paused ? Status.Paused : this.errors.Value.length > 0 ? Status.Failed : Status.Completed;
             this.Abort = this.DisabledAbort;
         }
     }

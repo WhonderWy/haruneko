@@ -250,16 +250,14 @@ describe('DownloadTask', () => {
         it('Should set expected values on downloading error', async () => {
             const item = MockItem(false, 5);
             const fixture = new TestFixture().SetupMediaContainer([ item ]);
-            const cleaned = new DeferredTask(() => Promise.resolve(), undefined);
-            fixture.StorageControllerMock.RemoveTemporary.mockImplementationOnce(() => cleaned.Run());
             const testee = fixture.CreateTestee();
 
             expect(testee.Status.Value).toBe(Status.Queued);
             const promise = testee.Run();
             expect(testee.Status.Value).toBe(Status.Downloading);
-            await cleaned.Promise;
-            expect(testee.Status.Value).toBe(Status.Downloading);
             await promise;
+            // RemoveTemporary with no keys would clear other chapters' resumable data.
+            expect(fixture.StorageControllerMock.RemoveTemporary).not.toHaveBeenCalled();
             expect(testee.Status.Value).toBe(Status.Failed);
         });
 

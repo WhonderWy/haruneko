@@ -5,21 +5,23 @@
 
     import { DownloadTask, Status } from '../../../engine/DownloadTask';
     import DownloadManagerTask from './DownloadManagerTask.svelte';
+    import DownloadDashboard from './DownloadDashboard.svelte';
+    import { onDestroy } from 'svelte';
 
     let taskerror: DownloadTask = $state();
     let downloadTasks: DownloadTask[] = $state(HakuNeko.DownloadManager.Queue.Value);
 
-    HakuNeko.DownloadManager.Queue.Subscribe((tasks) => {
-        downloadTasks = tasks;
-    });
+    const changed = (tasks: DownloadTask[]) => downloadTasks = [...tasks];
+    HakuNeko.DownloadManager.Queue.Subscribe(changed);
+    onDestroy(() => HakuNeko.DownloadManager.Queue.Unsubscribe(changed));
 
     let groupedJobs = $derived(Object.groupBy(
         downloadTasks,
-        (elt) => elt.Media.Parent.Identifier,
+        (elt) => `${elt.Media.Parent.Parent.Identifier}::${elt.Media.Parent.Identifier}`,
     ));
 
     function onUpdate() {
-        downloadTasks = downloadTasks;
+        downloadTasks = [...downloadTasks];
     }
 
     function copyErrorToClipBoard(task: DownloadTask) {
@@ -28,10 +30,7 @@
             return `${error.message}\r\n > ${error.stack}`;
         }).join('\r\n-------------------\r\n');
 
-        // TODO: Remove depenencies to nwjs with an abstraction
-        const clipboard = nw.Clipboard.get();
-        clipboard.set(message, 'text');
-        //navigator.clipboard.writeText(message);
+        void navigator.clipboard.writeText(message);
     }
 </script>
 
@@ -45,6 +44,7 @@
     }}
 >
     <div id="tasks">
+        <DownloadDashboard />
         {#if downloadTasks.length > 0}
             {#each Object.entries(groupedJobs) as [media, mediajobs] (media)}
                 {@const completed = mediajobs.filter(

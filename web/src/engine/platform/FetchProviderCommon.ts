@@ -30,10 +30,10 @@ export abstract class FetchProvider {
             throw new Exception(R.FetchProvider_Fetch_VercelChallenge, response.url);
         }
         if (response.status === 403) {
-            throw new Exception(R.FetchProvider_Fetch_Forbidden, response.url);
+            throw Object.assign(new Exception(R.FetchProvider_Fetch_Forbidden, response.url), { status: response.status });
         }
         if (response.status === 429) {
-            throw new Exception(R.FetchProvider_Fetch_TooManyRequests/*, response.url*/);
+            throw Object.assign(new Exception(R.FetchProvider_Fetch_TooManyRequests), { status: response.status, retryAfter: response.headers.get('Retry-After') });
         }
     }
 

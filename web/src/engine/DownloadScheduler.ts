@@ -11,59 +11,59 @@ export interface DownloadScheduleEntry {
 }
 
 export class DownloadScheduler {
+    public readonly Ready: Promise<unknown>;
     private schedule: Record<string, DownloadScheduleEntry> = {};
     private downloaded: Record<string, { downloadedAt: number; path: string }> = {};
 
     constructor(private readonly storageController: StorageController) {
-        this._loadSchedule();
-        this._loadDownloaded();
+        this.Ready = Promise.all([this.LoadSchedule(), this.LoadDownloaded()]);
     }
 
-    private async _loadSchedule(): Promise<void> {
+    private async LoadSchedule(): Promise<void> {
         try {
             const data = await this.storageController.LoadPersistent<Record<string, DownloadScheduleEntry>>(Store.DownloadSchedule);
             if (data && typeof data === 'object') {
-                this.schedule = { ...data };
+                this.schedule = { ...data, ...this.schedule };
             }
         } catch (error) {
-            // ignore loading errors
+            console.warn('Unable to load download schedule', error);
         }
     }
 
-    private async _loadDownloaded(): Promise<void> {
+    private async LoadDownloaded(): Promise<void> {
         try {
             const data = await this.storageController.LoadPersistent<Record<string, { downloadedAt: number; path: string }>>(Store.DownloadedChapters);
             if (data && typeof data === 'object') {
-                this.downloaded = { ...data };
+                this.downloaded = { ...data, ...this.downloaded };
             }
         } catch (error) {
-            // ignore loading errors
+            console.warn('Unable to load downloaded chapters', error);
         }
     }
 
-    private async _saveSchedule(): Promise<void> {
+    private async SaveSchedule(key: string): Promise<void> {
         try {
-            await this.storageController.SavePersistent(this.schedule, Store.DownloadSchedule);
+            await this.storageController.SavePersistent(this.schedule[key], Store.DownloadSchedule, key);
         } catch (error) {
-            // ignore persistence errors
+            console.warn('Unable to save download schedule', error);
         }
     }
 
-    private async _saveDownloaded(): Promise<void> {
+    private async SaveDownloaded(key: string): Promise<void> {
         try {
-            await this.storageController.SavePersistent(this.downloaded, Store.DownloadedChapters);
+            await this.storageController.SavePersistent(this.downloaded[key], Store.DownloadedChapters, key);
         } catch (error) {
-            // ignore persistence errors
+            console.warn('Unable to save downloaded chapter', error);
         }
     }
 
     /**
      * Check if a chapter should be downloaded based on schedule.
-     * @param key Download key (website::manga::chapter)
-     * @param manualOverride If true, bypass schedule check
+     * @param key - Download key (website::manga::chapter)
+     * @param manualOverride - If true, bypass schedule check
      * @returns true if download should proceed
      */
-    public shouldDownload(key: string, manualOverride = false): boolean {
+    public ShouldDownload(key: string, manualOverride = false): boolean {
         // If already downloaded, skip (unless manual override)
         if (this.downloaded[key] && !manualOverride) {
             return false;
@@ -88,10 +88,10 @@ export class DownloadScheduler {
 
     /**
      * Schedule a download for a chapter.
-     * @param key Download key
-     * @param intervalDays Days until next attempt (default: 7)
+     * @param key - Download key
+     * @param intervalDays - Days until next attempt (default: 7)
      */
-    public scheduleDownload(key: string, intervalDays = 7): void {
+    public ScheduleDownload(key: string, intervalDays = 7): void {
         const now = Date.now();
         const entry = this.schedule[key];
 
@@ -111,17 +111,18 @@ export class DownloadScheduler {
             };
         }
 
-        this._saveSchedule();
+        this.SaveSchedule(key);
     }
 
     /**
      * Mark a chapter as downloaded.
      */
-    public markDownloaded(key: string, path = ''): void {
+    public MarkDownloaded(key: string, path = ''): void {
         const now = Date.now();
 
         if (this.schedule[key]) {
             this.schedule[key].status = 'downloaded';
+            this.schedule[key].attemptCount = 0;
             this.schedule[key].lastAttempted = now;
         } else {
             this.schedule[key] = {
@@ -135,14 +136,14 @@ export class DownloadScheduler {
         }
 
         this.downloaded[key] = { downloadedAt: now, path };
-        this._saveSchedule();
-        this._saveDownloaded();
+        this.SaveSchedule(key);
+        this.SaveDownloaded(key);
     }
 
     /**
      * Mark a download as failed with exponential backoff.
      */
-    public markFailed(key: string): void {
+    public MarkFailed(key: string, cooldownDays = 7): void {
         const now = Date.now();
         const entry = this.schedule[key];
 
@@ -150,27 +151,26 @@ export class DownloadScheduler {
             entry.attemptCount = entry.attemptCount + 1;
             entry.lastAttempted = now;
             entry.status = 'failed';
-            // Exponential backoff: 7d, 14d, 21d, 28d... (capped at 28d)
-            const backoffDays = Math.min(7 * entry.attemptCount, 28);
+            const backoffDays = cooldownDays * Math.min(2 ** (entry.attemptCount - 1), 4);
             entry.nextAttempt = now + backoffDays * 24 * 60 * 60 * 1000;
         } else {
             this.schedule[key] = {
                 key,
                 lastAttempted: now,
-                nextAttempt: now + 7 * 24 * 60 * 60 * 1000,
+                nextAttempt: now + cooldownDays * 24 * 60 * 60 * 1000,
                 attemptCount: 1,
                 status: 'failed',
                 manualOverride: false,
             };
         }
 
-        this._saveSchedule();
+        this.SaveSchedule(key);
     }
 
     /**
      * Set manual override for a chapter (bypass schedule).
      */
-    public setManualOverride(key: string, override = true): void {
+    public SetManualOverride(key: string, override = true): void {
         if (this.schedule[key]) {
             this.schedule[key].manualOverride = override;
         } else {
@@ -184,57 +184,61 @@ export class DownloadScheduler {
                 manualOverride: override,
             };
         }
-        this._saveSchedule();
+        this.SaveSchedule(key);
     }
 
     /**
      * Get the schedule entry for a chapter.
      */
-    public getSchedule(key: string): DownloadScheduleEntry | null {
-        return this.schedule[key] || null;
-    }
+    public GetSchedule(key: string): DownloadScheduleEntry | null { return this.schedule[key] || null; }
 
     /**
      * Get the next download time for a chapter.
      */
-    public getNextDownloadTime(key: string): number {
-        return this.schedule[key]?.nextAttempt || 0;
-    }
+    public GetNextDownloadTime(key: string): number { return this.schedule[key]?.nextAttempt || 0; }
 
     /**
      * Check if a chapter is marked as downloaded.
      */
-    public isDownloaded(key: string): boolean {
-        return !!this.downloaded[key];
-    }
+    public IsDownloaded(key: string): boolean { return !!this.downloaded[key]; }
 
     /**
      * Get all schedule entries.
      */
-    public getAllScheduled(): DownloadScheduleEntry[] {
-        return Object.values(this.schedule);
-    }
+    public GetAllScheduled(): DownloadScheduleEntry[] { return Object.values(this.schedule); }
 
     /**
      * Get all downloaded chapter keys.
      */
-    public getAllDownloaded(): string[] {
-        return Object.keys(this.downloaded);
-    }
+    public GetAllDownloaded(): string[] { return Object.keys(this.downloaded); }
 
     /**
      * Clear schedule for a chapter.
      */
-    public clearSchedule(key: string): void {
+    public ClearSchedule(key: string): void {
         delete this.schedule[key];
-        this._saveSchedule();
+        void this.storageController.RemovePersistent(Store.DownloadSchedule, key).catch(console.warn);
     }
 
     /**
      * Clear downloaded status for a chapter.
      */
-    public clearDownloaded(key: string): void {
+    public ClearDownloaded(key: string): void {
         delete this.downloaded[key];
-        this._saveDownloaded();
+        void this.storageController.RemovePersistent(Store.DownloadedChapters, key).catch(console.warn);
     }
+
+    // Backward-compatible names for scripts using window.HakuNeko.DownloadScheduler.
+    public readonly shouldDownload = this.ShouldDownload;
+    public readonly scheduleDownload = this.ScheduleDownload;
+    public readonly markDownloaded = this.MarkDownloaded;
+    public readonly markFailed = this.MarkFailed;
+    public readonly setManualOverride = this.SetManualOverride;
+    public readonly getSchedule = this.GetSchedule;
+    public readonly getNextDownloadTime = this.GetNextDownloadTime;
+    public readonly isDownloaded = this.IsDownloaded;
+    public readonly getAllScheduled = this.GetAllScheduled;
+    public readonly getAllDownloaded = this.GetAllDownloaded;
+    public readonly clearSchedule = this.ClearSchedule;
+    public readonly clearDownloaded = this.ClearDownloaded;
 }

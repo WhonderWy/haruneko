@@ -43,7 +43,7 @@ export class IPC {
         this.messageHandlers.set(channel, <MessageCallback>callback);
     }
 
-    Send(channel: never, ...parameters: never): never;
+    Send(channel: never, ...parameters: never): Promise<void>;
 
     /**
      * Send a message to the _App_ context handled by `IPC.On(channel, callback)`.
@@ -65,6 +65,8 @@ export class IPC {
 
     // RemoteProcedureCallManager
     Invoke(channel: Channels.RemoteProcedureCallManager.Stop): Promise<undefined>;
+    Invoke(channel: Channels.RemoteProcedureCallContract.OpenPath, path: string, ...segments: string[]): Promise<boolean>;
+    Invoke(channel: Channels.RemoteProcedureCallContract.Output, root: string, command: string, segments: string[]): Promise<number>;
     Invoke(channel: Channels.RemoteProcedureCallManager.Restart, port: number, secret: string): Promise<undefined>;
 
     /**
@@ -72,7 +74,9 @@ export class IPC {
      * The sender receives a response with the result from the handler.
      */
     public async Invoke<TParameters extends JSONArray, TReturn extends JSONElement>(channel: string, ...parameters: TParameters): Promise<TReturn | undefined> {
-        return new Promise<TReturn | undefined>(resolve => chrome.runtime.sendMessage<Payload, TReturn>({ channel, parameters }, resolve));
+        const result = await chrome.runtime.sendMessage<Payload, TReturn>({ channel, parameters });
+        if (result && typeof result === 'object' && 'error' in result) throw new Error(String(result.error));
+        return result;
     }
 }
 

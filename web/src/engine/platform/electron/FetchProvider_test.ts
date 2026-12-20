@@ -1,4 +1,4 @@
-import { vi, describe, it, expect } from 'vitest';
+import { vi, describe, it, expect, afterEach } from 'vitest';
 import { Channels } from '../../../../../app/electron/src/ipc/InterProcessCommunicationChannels';
 import type { FeatureFlags } from '../../FeatureFlags';
 import FetchProvider from './FetchProvider';
@@ -92,6 +92,14 @@ describe('FetchProvider', () => {
     });
 
     describe('Fetch', () => {
+        afterEach(() => vi.restoreAllMocks());
+
+        it('preserves the HTTP status and Retry-After for download scheduling', async () => {
+            const provider = new TestFixture().CreateTestee();
+            provider.Initialize({} as FeatureFlags);
+            vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 429, headers: { 'Retry-After': '120' } }));
+            await expect(provider.Fetch(new Request('https://example.org/chapter'))).rejects.toMatchObject({ status: 429, retryAfter: '120' });
+        });
 
         it('Should passthru GET to native fetch', async () => {
             const fixture = new TestFixture();
@@ -104,9 +112,10 @@ describe('FetchProvider', () => {
                 }
             });
 
-            await testee.Fetch(request);
-            //expect(fixture.mockFetch).toBeCalledTimes(1);
-            //expect(fixture.mockFetch).toHaveBeenCalledWith(request);
+            const response = new Response('GET');
+            const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
+            expect(await testee.Fetch(request)).toBe(response);
+            expect(fetch).toHaveBeenCalledExactlyOnceWith(request);
         });
 
         it('Should passthru POST to native fetch', async () => {
@@ -123,9 +132,10 @@ describe('FetchProvider', () => {
                 }
             });
 
-            await testee.Fetch(request);
-            //expect(fixture.mockFetch).toBeCalledTimes(1);
-            //expect(fixture.mockFetch).toHaveBeenCalledWith(request);
+            const response = new Response('POST');
+            const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
+            expect(await testee.Fetch(request)).toBe(response);
+            expect(fetch).toHaveBeenCalledExactlyOnceWith(request);
         });
     });
 });

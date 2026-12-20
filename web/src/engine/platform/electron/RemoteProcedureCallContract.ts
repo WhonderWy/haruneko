@@ -22,14 +22,15 @@ export default class RemoteProcedureCallContract implements IRemoteProcedureCall
         await this.ipc.Invoke(Channels.RemoteProcedureCallContract.OpenPath, path, ...segments);
     }
 
+    public Output(root: string, command: string, segments: string[]) {
+        return this.ipc.Invoke(Channels.RemoteProcedureCallContract.Output, root, command, segments);
+    }
+
     public async DownloadAllSmart(): Promise<void> {
         try {
             const hakuNeko = globalThis.HakuNeko;
             if (hakuNeko) {
-                // Scan download directory first
-                await hakuNeko.DownloadDirectoryScanner.scan();
-                // Then run smart download all
-                await hakuNeko.AutoDownloadScheduler.checkAndDownload();
+                await hakuNeko.AutoDownloadScheduler.CheckAndDownload();
             }
         } catch (error) {
             console.error('DownloadAllSmart RPC error:', error);
