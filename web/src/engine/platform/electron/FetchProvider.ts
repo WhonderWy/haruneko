@@ -3,7 +3,7 @@ import { FetchConcealedRequest, FetchApiSupportedPrefix } from '../FetchConceale
 import type { FeatureFlags } from '../../FeatureFlags';
 import { GetIPC } from './InterProcessCommunication';
 import { Channels } from '../../../../../app/electron/src/ipc/InterProcessCommunicationChannels';
-import { Scope, Key } from '../../SettingsGlobal';
+import type { ProxyConfig } from '../../../../../app/src/ProxyConfig';
 
 export default class FetchProviderElectron extends FetchProvider {
 
@@ -28,31 +28,13 @@ export default class FetchProviderElectron extends FetchProvider {
         this.ipc.Invoke(Channels.FetchProvider.Initialize, FetchApiSupportedPrefix);
     }
 
-    public async ConfigureProxy(): Promise<void> {
-        try {
-            const settings = HakuNeko.SettingsManager.OpenScope(Scope);
-            const proxyEnabled = settings.Get(Key.ProxyEnabled).Value;
-            console.log('[Proxy] Configuring proxy, enabled:', proxyEnabled);
-            if (proxyEnabled) {
-                const proxyType = settings.Get(Key.ProxyType).Value;
-                const proxyHost = settings.Get(Key.ProxyHost).Value;
-                const proxyPort = settings.Get(Key.ProxyPort).Value;
-                console.log('[Proxy] Setting proxy:', proxyType, proxyHost, proxyPort);
-                await this.ipc.Invoke(Channels.RemoteBrowserWindowController.SetProxy, JSON.stringify({
-                    enabled: true,
-                    type: proxyType,
-                    host: proxyHost,
-                    port: proxyPort
-                }));
-                console.log('[Proxy] Proxy configured successfully');
-            } else {
-                await this.ipc.Invoke(Channels.RemoteBrowserWindowController.SetProxy, JSON.stringify({ enabled: false }));
-                console.log('[Proxy] Proxy disabled');
-            }
-        } catch (error) {
-            console.error('Failed to configure proxy:', error);
-            throw error;
+    public async ConfigureProxy(config: ProxyConfig): Promise<void> {
+        // The hosted web app can update independently of the installed desktop client.
+        if (!globalThis.ipcRenderer.supportsProxyConfig) {
+            if (!config.enabled) return;
+            throw new Error('Update the Electron desktop client to enable proxy support.');
         }
+        await this.ipc.Invoke(Channels.RemoteBrowserWindowController.SetProxy, config);
     }
 
     async Fetch(request: Request): Promise<Response> {

@@ -118,14 +118,14 @@ export class Choice extends Setting<string> {
 
 export class Numeric extends Setting<number> {
 
-    constructor(id: string, label: keyof IResource, description: keyof IResource, initial: number, min: number, max: number) {
+    constructor(id: string, label: keyof IResource, description: keyof IResource, initial: number, min: number, max: number, private readonly clamp = true) {
         super(id, label, description, initial);
         this.min = min;
         this.max = max;
     }
 
     private NormalizeValue(value: number) {
-        return Math.min(this.Max, Math.max(value, this.Min));
+        return this.clamp ? Math.min(this.Max, Math.max(value, this.Min)) : value;
     }
 
     public get Value(): number {

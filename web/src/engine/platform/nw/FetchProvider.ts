@@ -2,7 +2,7 @@ import { FetchProvider } from '../FetchProviderCommon';
 import { ParseCookiesFromHeader, MergeCookiesIntoHeader } from '../CookieHelper';
 import { FetchConcealedRequest, FetchApiSupportedPrefix } from '../FetchConcealedRequest';
 import type { FeatureFlags } from '../../FeatureFlags';
-import { Scope, Key } from '../../SettingsGlobal';
+import type { ProxyConfig } from '../../../../../app/src/ProxyConfig';
 
 export default class FetchProviderNW extends FetchProvider {
 
@@ -52,43 +52,36 @@ export default class FetchProviderNW extends FetchProvider {
 
     }
 
-    public async ConfigureProxy(): Promise<void> {
-        try {
-            const settings = HakuNeko.SettingsManager.OpenScope(Scope);
-            const proxyEnabled = settings.Get(Key.ProxyEnabled).Value;
-            if (proxyEnabled) {
-                const proxyType = settings.Get(Key.ProxyType).Value as "http" | "https" | "quic" | "socks4" | "socks5";
-                const proxyHost = settings.Get(Key.ProxyHost).Value as string;
-                const proxyPort = settings.Get(Key.ProxyPort).Value as number;
-                chrome.proxy.settings.set({
-                    value: {
-                        mode: 'fixed_servers',
-                        rules: {
-                            singleProxy: {
-                                scheme: proxyType,
-                                host: proxyHost,
-                                port: proxyPort
-                            }
-                        }
+    public async ConfigureProxy(config: ProxyConfig): Promise<void> {
+        const settings = chrome.proxy?.settings;
+        if (!settings) {
+            if (!config.enabled) return;
+            throw new Error('This NW.js client does not support proxy configuration.');
+        }
+        await new Promise<void>((resolve, reject) => {
+            const done = () => {
+                const error = chrome.runtime.lastError;
+                if (error) reject(new Error(error.message));
+                else resolve();
+            };
+            if (!config.enabled) return settings.clear({}, done);
+            const singleProxy = { scheme: config.type, host: config.host, port: config.port };
+            settings.set({ value: { mode: 'fixed_servers', rules: { singleProxy } } }, done);
+        });
+        if (config.enabled) {
+            // NW.js can report "controllable" even for our own proxy. Check the actual rule.
+            await new Promise<void>((resolve, reject) => {
+                settings.get({}, effective => {
+                    const error = chrome.runtime.lastError;
+                    if (error) return reject(new Error(error.message));
+                    const proxy = effective.value.rules?.singleProxy;
+                    if (effective.value.mode !== 'fixed_servers' || proxy?.scheme !== config.type ||
+                        proxy.host !== config.host || proxy.port !== config.port || effective.value.rules.bypassList?.length) {
+                        return reject(new Error('The active proxy differs from the requested settings. Check browser policy and extensions.'));
                     }
-                }, () => {
-                    if (chrome.runtime.lastError) {
-                        console.warn('Failed to set proxy:', chrome.runtime.lastError.message);
-                    }
+                    resolve();
                 });
-            } else {
-                chrome.proxy.settings.set({
-                    value: {
-                        mode: 'direct'
-                    }
-                }, () => {
-                    if (chrome.runtime.lastError) {
-                        console.warn('Failed to reset proxy:', chrome.runtime.lastError.message);
-                    }
-                });
-            }
-        } catch (error) {
-            console.warn('Failed to configure proxy:', error);
+            });
         }
     }
 

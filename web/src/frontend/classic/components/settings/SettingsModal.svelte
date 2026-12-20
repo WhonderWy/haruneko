@@ -7,8 +7,12 @@
         TabContent,
     } from 'carbon-components-svelte';
     import SettingsViewer from './SettingsViewer.svelte';
-    import { frontendClassicSettings, frontendClassicSettingsViewer } from '../../stores/Settings.svelte';
-    import { Scope as Global_Scope, Key as Global_Key } from '../../../../engine/SettingsGlobal';
+    import ProxySettings from './ProxySettings.svelte';
+    import { frontendClassicSettings, frontendClassicSettingsViewer, GlobalSettings, globalScopeSettings } from '../../stores/Settings.svelte';
+    import { Key } from '../../../../engine/SettingsGlobal';
+
+    const rpc = new Set<string>([Key.RPCEnabled, Key.RPCPort, Key.RPCSecret]);
+    const network = new Set<string>([...rpc, Key.ProxyEnabled, Key.ProxyType, Key.ProxyHost, Key.ProxyPort]);
 
     interface Props {
         isSettingsModalOpen: boolean;
@@ -32,19 +36,11 @@
         <Tab label="General" />
         <Tab label="Interface" />
         <Tab label="Viewer" />
-        <Tab label="Network" />
+        <Tab label={GlobalSettings.Locale.Settings_Global_Network()} />
         <Tab label="Trackers" />
         {#snippet content()}
             <TabContent class="settingtab">
-                <SettingsViewer
-                    settings={[
-                        ...[...window.HakuNeko.SettingsManager.OpenScope(Global_Scope)].filter(s =>
-                            ![Global_Key.RPCEnabled, Global_Key.RPCPort, Global_Key.RPCSecret,
-                             Global_Key.ProxyEnabled, Global_Key.ProxyType, Global_Key.ProxyHost,
-                             Global_Key.ProxyPort, Global_Key.ProxyUsername, Global_Key.ProxyPassword].includes(s.ID)
-                        ),
-                    ]}
-                />
+                <SettingsViewer settings={[...globalScopeSettings].filter(s => !network.has(s.ID))} />
             </TabContent>
             <TabContent class="settingtab">
                 <SettingsViewer
@@ -61,15 +57,8 @@
                 />
             </TabContent>
             <TabContent class="settingtab">
-                <SettingsViewer
-                    settings={[
-                        ...[...window.HakuNeko.SettingsManager.OpenScope(Global_Scope)].filter(s =>
-                            [Global_Key.RPCEnabled, Global_Key.RPCPort, Global_Key.RPCSecret,
-                             Global_Key.ProxyEnabled, Global_Key.ProxyType, Global_Key.ProxyHost,
-                             Global_Key.ProxyPort, Global_Key.ProxyUsername, Global_Key.ProxyPassword].includes(s.ID)
-                        ),
-                    ]}
-                />
+                <ProxySettings />
+                <SettingsViewer settings={[...globalScopeSettings].filter(s => rpc.has(s.ID))} />
             </TabContent>
             <TabContent class="settingtab">
                 <InlineNotification
