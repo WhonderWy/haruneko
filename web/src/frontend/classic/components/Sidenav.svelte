@@ -19,6 +19,7 @@
     import ImportExport from 'carbon-icons-svelte/lib/ImportExport.svelte';
     import Information from 'carbon-icons-svelte/lib/Information.svelte';
     import Location from 'carbon-icons-svelte/lib/Location.svelte';
+    import Network from 'carbon-icons-svelte/lib/NetworkPublic.svelte';
     import LogoDiscord from 'carbon-icons-svelte/lib/LogoDiscord.svelte';
     import LogoGithub from 'carbon-icons-svelte/lib/LogoGithub.svelte';
     import PlugFilled from 'carbon-icons-svelte/lib/PlugFilled.svelte';
@@ -115,7 +116,15 @@
                 text="Viewer"
                 icon={SettingsView}
                 onclick={() => {
-                    settingsSelectedTabs = 1;
+                    settingsSelectedTabs = 2;
+                    isSettingsModalOpen = true;
+                }}
+            />
+            <SideNavLink
+                text={GlobalSettings.Locale.Settings_Global_Network()}
+                icon={Network}
+                onclick={() => {
+                    settingsSelectedTabs = 3;
                     isSettingsModalOpen = true;
                 }}
             />
@@ -123,7 +132,7 @@
                 text={GlobalSettings.Locale.Frontend_Classic_Sidenav_Settings_Trackers()}
                 icon={TaskSettings}
                 onclick={() => {
-                    settingsSelectedTabs = 3;
+                    settingsSelectedTabs = 4;
                     isSettingsModalOpen = true;
                 }}
             />

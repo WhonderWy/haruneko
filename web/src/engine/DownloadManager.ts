@@ -8,6 +8,7 @@ import { Key, Scope } from './SettingsGlobal';
 import { Numeric, type SettingsManager } from './SettingsManager';
 import { Delay, SetTimeout } from './BackgroundTimers';
 import type { DownloadScheduler } from './DownloadScheduler';
+import type { ProxyManager } from './ProxyManager';
 
 export class DownloadManager {
 
@@ -20,7 +21,7 @@ export class DownloadManager {
 
     private downloadScheduler: DownloadScheduler | null = null;
 
-    constructor(private readonly storageController: StorageController, private readonly settingsManager?: SettingsManager) {
+    constructor(private readonly storageController: StorageController, private readonly settingsManager?: SettingsManager, private readonly proxy?: ProxyManager) {
         this._loadFailedDownloads();
     }
 
@@ -167,7 +168,7 @@ export class DownloadManager {
         await this.InvokeQueueTransaction(() => {
             const tasks = containers.distinct()
                 .filter(container => this.queue.Value.none(task => task.Media.IsSameAs(container)))
-                .map(container => new DownloadTask(container, this.storageController));
+                .map(container => new DownloadTask(container, this.storageController, this.proxy));
             const approvedTasks: DownloadTask[] = [];
             for( const task of tasks ) {
                 const downloadKey = this.getDownloadKey(task);
@@ -225,7 +226,7 @@ export class DownloadManager {
         while(this) {
             try {
                 const task = await this.InvokeQueueTransaction(() => this.queue.Value.find(task => task.Status.Value === Status.Queued));
-                if(task) {
+                if(task && (!this.proxy || this.proxy.Status.Value.state === 'ready')) {
                     await task.Run();
                 } else {
                     await new Promise<void>(resolve => SetTimeout(resolve, 750));

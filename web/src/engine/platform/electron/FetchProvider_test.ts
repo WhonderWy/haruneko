@@ -6,6 +6,7 @@ import FetchProvider from './FetchProvider';
 class TestFixture {
 
     public readonly MockIpcRenderer = {
+        supportsProxyConfig: true,
         invoke: vi.fn(),
     };
 
@@ -21,6 +22,26 @@ class TestFixture {
 }
 
 describe('FetchProvider', () => {
+    describe('ConfigureProxy', () => {
+        it('sends a typed route over IPC', async () => {
+            const fixture = new TestFixture();
+            const config = { enabled: true, type: 'socks5', host: 'localhost', port: 1080 } as const;
+            await fixture.CreateTestee().ConfigureProxy(config);
+            expect(fixture.MockIpcRenderer.invoke).toHaveBeenCalledWith(Channels.RemoteBrowserWindowController.SetProxy, config);
+        });
+
+        it('allows older clients to run with the proxy off and reports unsupported proxy settings', async () => {
+            const fixture = new TestFixture();
+            const provider = fixture.CreateTestee();
+            fixture.MockIpcRenderer.supportsProxyConfig = false;
+            await provider.ConfigureProxy({ enabled: false });
+            await expect(provider.ConfigureProxy({ enabled: true, type: 'socks5', host: 'localhost', port: 1080 })).rejects.toThrow('Update');
+            expect(fixture.MockIpcRenderer.invoke).not.toHaveBeenCalled();
+            fixture.MockIpcRenderer.supportsProxyConfig = true;
+            fixture.MockIpcRenderer.invoke.mockRejectedValue(new Error('reset failed'));
+            await expect(provider.ConfigureProxy({ enabled: false })).rejects.toThrow('reset failed');
+        });
+    });
 
     describe('Initialize', () => {
 

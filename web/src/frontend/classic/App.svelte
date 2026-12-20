@@ -16,7 +16,7 @@
     import UserMessage from './components/UserMessages.svelte';
     import ContentPage from './components/content-pages/ContentRouter.svelte';
     // UI: Stores
-    import { Settings } from './stores/Settings.svelte';
+    import { GlobalSettings, Settings } from './stores/Settings.svelte';
     import { Store as UI} from './stores/Stores.svelte';
     import StartupGuide from './components/startupguide/StartupGuide.svelte';
     import Theme from './components/Theme.svelte';
@@ -65,6 +65,9 @@
         </div>
     {/if}
     <div id="Bottom">
+        {#if GlobalSettings.ProxyStatus.state === 'error'}
+            <p role="alert">{GlobalSettings.Locale.Settings_Global_ProxyError(GlobalSettings.ProxyStatus.message)}</p>
+        {/if}
         <DownloadsStatus />
     </div>
 </Content>

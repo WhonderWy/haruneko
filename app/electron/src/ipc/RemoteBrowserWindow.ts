@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import { BrowserWindow, session, type BrowserWindowConstructorOptions } from 'electron';
 import type { IPC } from './InterProcessCommunication';
 import { Channels } from './InterProcessCommunicationChannels';
+import { ParseProxyConfig, ProxyURL } from '../../../src/ProxyConfig';
 
 export class RemoteBrowserWindowController {
 
@@ -82,18 +83,18 @@ export class RemoteBrowserWindowController {
         await this.FindWindow(windowID).loadURL(url, JSON.parse(options));
     }
 
-    private async SetProxy(proxyConfig: string): Promise<void> {
-        console.log('[Proxy] Electron SetProxy called with:', proxyConfig);
-        const config = JSON.parse(proxyConfig);
-        if (!config.enabled) {
-            console.log('[Proxy] Disabling proxy');
-            await session.defaultSession.setProxy({ proxyRules: '' });
-            console.log('[Proxy] Proxy disabled');
-            return;
-        }
-        const proxyUrl = `${config.type}://${config.host}:${config.port}`;
-        console.log('[Proxy] Setting proxy to:', proxyUrl);
-        await session.defaultSession.setProxy({ proxyRules: proxyUrl });
-        console.log('[Proxy] Proxy set successfully');
+    private appliedProxy: string | undefined = '';
+
+    private async SetProxy(input: unknown): Promise<void> {
+        // Older web clients encoded the settings as JSON.
+        const config = ParseProxyConfig(typeof input === 'string' ? JSON.parse(input) : input);
+        const rules = config.enabled ? ProxyURL(config) : '';
+        if (rules === this.appliedProxy) return;
+        const client = session.defaultSession;
+        await client.setProxy(rules ? { mode: 'fixed_servers', proxyRules: rules } : { mode: 'system' });
+        // Invalidate the cached route even if closing the old pool fails.
+        this.appliedProxy = undefined;
+        await client.closeAllConnections();
+        this.appliedProxy = rules;
     }
 }

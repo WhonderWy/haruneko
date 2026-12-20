@@ -1,4 +1,5 @@
 import type { Channels } from '../../../../../app/electron/src/ipc/InterProcessCommunicationChannels';
+import type { ProxyConfig } from '../../../../../app/src/ProxyConfig';
 
 class IPC {
 
@@ -55,7 +56,7 @@ class IPC {
     Invoke<T extends void | JSONElement>(channel: Channels.RemoteBrowserWindowController.ExecuteScript, windowID: number, script: string): Promise<T>;
     Invoke<T extends void | JSONElement>(channel: Channels.RemoteBrowserWindowController.SendDebugCommand, windowID: number, method: string, parameters?: JSONObject): Promise<T>
     Invoke(channel: Channels.RemoteBrowserWindowController.LoadURL, windowID: number, url: string, options: string): Promise<void>;
-    Invoke(channel: Channels.RemoteBrowserWindowController.SetProxy, proxyConfig: string): Promise<void>;
+    Invoke(channel: Channels.RemoteBrowserWindowController.SetProxy, proxyConfig: ProxyConfig): Promise<void>;
     // RemoteProcedureCallManager
     Invoke(channel: Channels.RemoteProcedureCallManager.Stop): Promise<void>;
     Invoke(channel: Channels.RemoteProcedureCallManager.Restart, port: number, secret: string): Promise<void>;

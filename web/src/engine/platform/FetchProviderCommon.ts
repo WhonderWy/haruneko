@@ -1,4 +1,7 @@
 import protobuf from 'protobufjs';
+import type { ProxyConfig } from '../../../../app/src/ProxyConfig';
+import { ProxyManager } from '../ProxyManager';
+import type { ISettings } from '../SettingsManager';
 import { Exception, InternalError } from '../Error';
 import { EngineResourceKey as R } from '../../i18n/ILocale';
 import { CreateRemoteBrowserWindow } from './RemoteBrowserWindow';
@@ -41,11 +44,12 @@ export abstract class FetchProvider {
         this.featureFlags = featureFlags;
     }
 
-    /**
-     * Configure proxy settings (platform-specific).
-     */
-    public ConfigureProxy(): Promise<void> {
-        return Promise.resolve();
+    public abstract ConfigureProxy(config: ProxyConfig): Promise<void>;
+
+    private proxy?: ProxyManager;
+
+    public CreateProxyManager(settings: ISettings): ProxyManager {
+        return this.proxy ??= new ProxyManager(settings, config => this.ConfigureProxy(config));
     }
 
     /**
@@ -55,6 +59,7 @@ export abstract class FetchProvider {
     public abstract Fetch(request: Request): Promise<Response>;
 
     protected async FetchConcealed(request: FetchConcealedRequest, sessionCookies: CookieList): Promise<Response> {
+        await this.proxy?.EnsureReady();
         if (request.credentials === 'omit') {
             request.headers.delete(ConcealedCookieHeaderName);
             request.headers.delete('Authorization');
@@ -170,6 +175,7 @@ export abstract class FetchProvider {
      * @param regex - ...
      */
     public async FetchRegex(request: Request, regex: RegExp): Promise<string[]> {
+        await this.proxy?.EnsureReady();
         if (regex.flags.indexOf('g') === -1) {
             throw new InternalError(`The provided RegExp must contain the global 'g' modifier!`);
         }
@@ -185,6 +191,7 @@ export abstract class FetchProvider {
      * @returns The decoded response data
      */
     public async FetchProto<T extends JSONElement>(request: Request, schema: string, messageTypePath: string): Promise<T> {
+        await this.proxy?.EnsureReady();
         const response = await fetch(request);
         const serialized = new Uint8Array(await response.arrayBuffer());
         const prototype = protobuf.parse(schema, { keepCase: true }).root.lookupType(messageTypePath);
@@ -546,6 +553,7 @@ export abstract class FetchProvider {
      * @param timeout - The maximum time [ms] to wait for the result before a timeout error is thrown (excluding the {@link delay})
      */
     public async FetchWindowPreloadScript<T extends void | JSONElement>(request: Request, preload: string, script: string, delay = 0, timeout = 60_000): Promise<T> {
+        await this.proxy?.EnsureReady();
 
         const invocations: {
             name: string;

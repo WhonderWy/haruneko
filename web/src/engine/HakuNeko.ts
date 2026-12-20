@@ -13,7 +13,8 @@ import { DownloadScheduler } from './DownloadScheduler';
 import { DownloadDirectoryScanner } from './DownloadDirectoryScanner';
 import { AutoDownloadScheduler } from './AutoDownloadScheduler';
 import { CreateBloatGuard } from './platform/BloatGuard';
-import { SetupFetchProvider, GetFetchProvider } from './platform/FetchProvider';
+import { SetupFetchProvider } from './platform/FetchProvider';
+import type { ProxyManager } from './ProxyManager';
 import { CreateRemoteProcedureCallManager } from './platform/RemoteProcedureCallManager';
 import { CreateRemoteProcedureCallContract } from './platform/RemoteProcedureCallContract';
 import type { IFrontendInfo } from '../frontend/IFrontend';
@@ -33,6 +34,7 @@ export class HakuNeko {
     readonly #downloadDirectoryScanner: DownloadDirectoryScanner;
     readonly #autoDownloadScheduler: AutoDownloadScheduler;
     readonly #pastedClipboardURL = new Observable<URL>(null);
+    public readonly ProxyManager: ProxyManager;
 
     constructor() {
         this.#storageController = CreateStorageController();
@@ -42,19 +44,20 @@ export class HakuNeko {
         this.#bookmarkPlugin = new BookmarkPlugin(this.#storageController, this.#pluginController, new InteractiveFileContentProvider());
         this.#multiURLPlugin = new MultiURLPlugin(this.#pluginController);
         this.#itemflagManager = new ItemflagManager(this.#storageController);
-        this.#downloadManager = new DownloadManager(this.#storageController, this.#settingsManager);
+        const provider = SetupFetchProvider(this.#featureFlags);
+        this.ProxyManager = provider.CreateProxyManager(this.#settingsManager.OpenScope());
+        this.#downloadManager = new DownloadManager(this.#storageController, this.#settingsManager, this.ProxyManager);
         this.#downloadScheduler = new DownloadScheduler(this.#storageController);
         this.#downloadDirectoryScanner = new DownloadDirectoryScanner(this.#storageController, this.#settingsManager, this.#downloadScheduler);
         this.#downloadManager.setDownloadScheduler(this.#downloadScheduler);
         this.#autoDownloadScheduler = new AutoDownloadScheduler(this.#downloadManager, this.#downloadScheduler, this.#bookmarkPlugin, this.#settingsManager);
-        SetupFetchProvider(this.#featureFlags);
     }
 
     public async Initialze(frontends: IFrontendInfo[]): Promise<void> {
         await CreateBloatGuard().Initialize();
         await this.FeatureFlags.Initialize();
         await InitGlobalSettings(this.SettingsManager, frontends);
-        await GetFetchProvider().ConfigureProxy();
+        await this.ProxyManager.Initialize();
         CreateRemoteProcedureCallManager(this.#settingsManager);
         CreateRemoteProcedureCallContract();
         // Preload bookmarks flags to show content to view
