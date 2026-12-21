@@ -20,6 +20,7 @@ export namespace Channels {
         LoadMediaContainerFromURL = 'RemoteProcedureCallContract::LoadMediaContainerFromURL',
         OpenPath = 'RemoteProcedureCallContract::OpenPath',
         Output = 'RemoteProcedureCallContract::Output',
+        VerifyFolder = 'RemoteProcedureCallContract::VerifyFolder',
     };
 }
 
@@ -58,7 +59,8 @@ export class IPC {
 
     private async OnMessage(message: Payload, sender: chrome.runtime.MessageSender, sendResponse: (response?: JSONElement) => void): Promise<void> {
         try {
-            if (message.channel === Channels.RemoteProcedureCallContract.Output || message.channel === Channels.RemoteProcedureCallContract.OpenPath) {
+            if (message.channel === Channels.RemoteProcedureCallContract.Output || message.channel === Channels.RemoteProcedureCallContract.OpenPath
+                || message.channel === Channels.RemoteProcedureCallContract.VerifyFolder) {
                 if (!await this.IsMainDocument(sender)) throw new Error('Download actions require the main application window');
             }
             if (this.messageHandlers.has(message.channel)) {
@@ -104,6 +106,7 @@ export class IPC {
     Handle(channel: Channels.RemoteProcedureCallManager.Stop, callback: () => Promise<undefined>): void;
     Handle(channel: Channels.RemoteProcedureCallContract.OpenPath, callback: (root: string, ...parts: string[]) => Promise<boolean>): void;
     Handle(channel: Channels.RemoteProcedureCallContract.Output, callback: (root: string, command: string, segments: string[]) => Promise<number>): void;
+    Handle(channel: Channels.RemoteProcedureCallContract.VerifyFolder, callback: (root: string, marker: string) => Promise<string>): void;
     Handle(channel: Channels.RemoteProcedureCallManager.Restart, callback: (port: number, secret: string) => Promise<undefined>): void;
 
     /**

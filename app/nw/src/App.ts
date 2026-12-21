@@ -2,7 +2,7 @@ import { Command } from 'commander';
 import { Channels, IPC } from './ipc/InterProcessCommunication';
 import { RPCServer } from '../../src/rpc/Server';
 import { RemoteProcedureCallContract } from './ipc/RemoteProcedureCallContract';
-import { downloadOutput } from '../../src/DownloadOutput';
+import { downloadOutput, verifyFolder } from '../../src/DownloadOutput';
 import { RemoteProcedureCallManager } from './ipc/RemoteProcedureCallManager';
 
 type CLIOptions = {
@@ -39,6 +39,7 @@ async function OpenWindow() {
         return true;
     });
     ipc.Handle(Channels.RemoteProcedureCallContract.Output, downloadOutput);
+    ipc.Handle(Channels.RemoteProcedureCallContract.VerifyFolder, verifyFolder);
     const rpc = new RPCServer('/hakuneko', contract);
     new RemoteProcedureCallManager(rpc, ipc);
 
@@ -67,11 +68,21 @@ async function OpenWindow() {
         win.showDevTools();
     }
 
-    win.on('close', () => {
+    const quit = () => {
         rpc.Stop();
-        nw.App.closeAllWindows();
+        win.close(true);
         nw.App.quit();
-    });
+    };
+    if (process.env.HARUNEKO_TRAY === '1') {
+        const tray = new nw.Tray({ icon: 'tray.png', tooltip: 'HaruNeko' });
+        const show = () => { win.show(); win.focus(); };
+        const menu = new nw.Menu();
+        menu.append(new nw.MenuItem({ label: 'Show HaruNeko', click: show }));
+        menu.append(new nw.MenuItem({ label: 'Quit', click: quit }));
+        tray.menu = menu;
+        tray.on('click', show);
+        win.on('close', () => { tray.tooltip = 'HaruNeko'; win.hide(); });
+    } else win.on('close', quit);
 }
 
 OpenWindow();

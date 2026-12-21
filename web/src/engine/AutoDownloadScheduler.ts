@@ -1,7 +1,8 @@
-import type { DownloadManager, QueueResult } from './DownloadManager';
+import { downloadKey, type DownloadManager, type QueueResult } from './DownloadManager';
+import { isRestricted, reviewFailure } from './DownloadRecovery';
 import type { DownloadDirectoryScanner } from './DownloadDirectoryScanner';
 import { chapterNumber, classify, Day, interval, inWindow, type SeriesPolicy } from './DownloadPolicy';
-import { Chapter } from './providers/MangaPlugin';
+import { Chapter, MangaPlugin } from './providers/MangaPlugin';
 import type { Bookmark } from './providers/Bookmark';
 import type { BookmarkPlugin } from './providers/BookmarkPlugin';
 import { FlagType, type ItemflagManager } from './ItemflagManager';
@@ -10,19 +11,31 @@ import { Key } from './SettingsGlobal';
 import { SetInterval, ClearInterval } from './BackgroundTimers';
 import { Observable } from './Observable';
 
-type Mode = 'automatic' | 'check' | 'all' | 'verify';
+type Mode = 'automatic' | 'check' | 'all' | 'verify' | 'recovered';
 type Report = QueueResult & {
     mode: Mode; total: number; checked: number; failed: number; skippedSeries: number;
     found: number; current: string; finished?: number; error?: string; cancelled?: boolean;
+    details: { site: string; series: string; chapter?: string; reason: string }[];
 };
 
-export function due(pref: SeriesPolicy, days: number, now = Date.now()) {
-    if (pref.cadence === 'completed' || pref.cadence === 'suspended') return false;
-    if (!pref.checked) return true;
+export function nextCheck(pref: SeriesPolicy, days: number, now = Date.now()) {
+    if (pref.cadence === 'completed' || pref.cadence === 'suspended') return Infinity;
+    if (pref.retryListAt) return pref.retryListAt;
+    if (!pref.checked) return 0;
     const period = pref.cadence === 'custom' ? pref.days || days
         : pref.cadence === 'monthly' ? 5 : pref.cadence === 'weekly' ? 1
             : interval((now - (pref.changed ?? pref.checked)) / Day, pref.monthly);
-    return now >= pref.checked + period * Day;
+    return pref.checked + period * Day;
+}
+
+export function due(pref: SeriesPolicy, days: number, now = Date.now()) {
+    return now >= nextCheck(pref, days, now);
+}
+
+export function deferList(pref: SeriesPolicy) {
+    const hours = [1, 6, 24, 72, 168];
+    pref.listFailures = (pref.listFailures || 0) + 1;
+    pref.retryListAt = Date.now() + hours[Math.min(pref.listFailures, hours.length) - 1] * 3600000;
 }
 
 export class AutoDownloadScheduler {
@@ -30,29 +43,40 @@ export class AutoDownloadScheduler {
     private running = false;
     private cancelled = false;
     readonly Report = new Observable<Report>(null);
+    public LastAll?: Report;
 
     constructor(private manager: DownloadManager, private scanner: DownloadDirectoryScanner,
         private bookmarks: BookmarkPlugin, private settings: SettingsManager, private flags: ItemflagManager) {}
 
+    private readonly Tick = () => {
+        if (!this.running || this.Busy || navigator.onLine === false) return;
+        const { start, end } = this.manager.Policy.settings;
+        if (!this.settings.OpenScope().Get<Check>(Key.CheckNewContent).Value || !inWindow(new Date().getHours(), start, end)) return;
+        void this.Run('automatic');
+    };
+
+    private readonly Resume = () => {
+        if (!document.hidden) this.Tick();
+    };
+
     public async Start() {
         if (this.running) return;
         this.running = true;
-        const tick = () => {
-            const settings = this.settings.OpenScope();
-            const { start, end } = this.manager.Policy.settings;
-            if (this.Busy || !settings.Get<Check>(Key.CheckNewContent).Value || navigator.onLine === false
-                || !inWindow(new Date().getHours(), start, end)) return;
-            void this.Run('automatic');
-        };
-        this.timer = await SetInterval(tick, 3600000);
+        this.timer = await SetInterval(this.Tick, 3600000);
         if (!this.running) {
             ClearInterval(this.timer);
             return;
         }
-        tick();
+        window.addEventListener('online', this.Tick);
+        document.addEventListener('visibilitychange', this.Resume);
+        document.addEventListener('resume', this.Tick);
+        this.Tick();
     }
 
     public Stop() {
+        window.removeEventListener('online', this.Tick);
+        document.removeEventListener('visibilitychange', this.Resume);
+        document.removeEventListener('resume', this.Tick);
         if (this.timer !== undefined) ClearInterval(this.timer);
         if (this.Report.Value?.mode === 'automatic') this.Cancel();
         this.running = false;
@@ -68,33 +92,51 @@ export class AutoDownloadScheduler {
     public readonly start = this.Start;
     public readonly stop = this.Stop;
 
-    private Eligible(bookmark: Bookmark, mode: Mode, pref: SeriesPolicy) {
-        const id = bookmark.Parent.Identifier;
+    public NextCheck(bookmark: Bookmark) {
         const policy = this.manager.Policy;
-        if (bookmark.IsOrphaned || policy.Blocked(id) || pref.cadence === 'suspended') return false;
-        if (mode === 'automatic' && pref.cadence === 'completed') return false;
-        return mode !== 'automatic' || policy.Status(id) === 'testing'
-            || due(pref, this.settings.OpenScope().Get<Numeric>(Key.DownloadScheduleInterval).Value);
+        const pref = policy.series[bookmark.StorageKey] ?? {};
+        const site = policy.sites[bookmark.Parent.Identifier];
+        if (bookmark.IsOrphaned) return 'Website missing';
+        if (pref.cadence === 'suspended' || site?.manual) return 'Suspended';
+        if (pref.cadence === 'completed') return 'Completed · manual checks only';
+        if (!this.running) return 'Automatic checks disabled';
+        const next = Math.max(site?.limitedUntil || 0, site?.list?.until || 0, site?.media?.until || 0,
+            nextCheck(pref, this.settings.OpenScope().Get<Numeric>(Key.DownloadScheduleInterval).Value));
+        return next <= Date.now() ? 'Due at next allowed check' : new Date(next).toLocaleString();
     }
 
     public async Run(mode: Mode) {
         if (this.Busy) return;
         this.cancelled = false;
-        const report: Report = { mode, total: 0, checked: 0, failed: 0, skippedSeries: 0, found: 0, current: '', accepted: 0, skipped: {} };
+        const report: Report = { mode, total: 0, checked: 0, failed: 0, skippedSeries: 0, found: 0, current: '', accepted: 0, skipped: {}, details: [] };
         this.Report.Value = report;
         const policy = this.manager.Policy;
         const automatic = mode === 'automatic';
         const check = mode === 'check' || automatic && !this.settings.OpenScope().Get<Check>(Key.DownloadScheduleEnabled).Value;
         const verify = mode === 'verify';
+        const recovered = mode === 'recovered';
         try {
             if (!check && !automatic) await this.scanner.Directory.EnsureAccess();
             await Promise.all([this.manager.Ready, this.bookmarks.Ready]);
-            const bookmarks = [...this.bookmarks.Entries.Value];
+            const failures = Map.groupBy(this.manager.Failures, entry => `${entry.failure.site} :: ${entry.failure.series}`);
+            const bookmarks = this.bookmarks.Entries.Value.filter(b => !recovered || failures.get(b.StorageKey)?.some(entry => this.manager.Recovered(entry.key)));
             report.total = bookmarks.length;
             const linked = new Set(bookmarks.map(b => policy.series[b.StorageKey]?.primary).filter(Boolean));
-            bookmarks.sort((a, b) => Number(!!policy.series[a.StorageKey]?.primary) - Number(!!policy.series[b.StorageKey]?.primary));
+            // Prefer an affected chapter or a new parser. If no test was possible
+            // (e.g. only local copies), try another series on the next pass.
+            const priority = (bookmark: Bookmark) => {
+                const key = bookmark.StorageKey;
+                if (policy.Status(bookmark.Parent.Identifier) !== 'testing') return Number(!!policy.series[key]?.primary);
+                const revision = bookmark.Parent instanceof MangaPlugin && bookmark.Parent.ParserRevision;
+                if (revision && failures.get(key)?.some(({ failure }) => revision !== (failure.reviewed ?? failure.revision))) return -3;
+                if (failures.get(key)?.some(entry => this.manager.ProbeCandidate(entry.key))) return -2;
+                return -1;
+            };
+            bookmarks.sort((a, b) => priority(a) - priority(b) || (priority(a) < 0
+                ? (policy.series[a.StorageKey]?.checked || 0) - (policy.series[b.StorageKey]?.checked || 0) : 0));
             const claimed = new Set<string>();
             const paths = new Set<string>();
+            const testing = new Set<string>();
             let scanned = false;
             if (verify) {
                 await this.scanner.Scan();
@@ -104,7 +146,26 @@ export class AutoDownloadScheduler {
                 if (this.cancelled) break;
                 const site = bookmark.Parent.Identifier;
                 const pref = policy.series[bookmark.StorageKey] ??= {};
-                if (!this.Eligible(bookmark, mode, pref)) {
+                const records = failures.get(bookmark.StorageKey) ?? [];
+                const revision = bookmark.Parent instanceof MangaPlugin ? bookmark.Parent.ParserRevision : undefined;
+                const changed = revision && records.some(({ failure }) => revision !== (failure.reviewed ?? failure.revision));
+                const probe = policy.Status(site) === 'testing';
+                const mediaProbe = probe && !policy.sites[site].list?.until;
+                const detail = (reason: string, chapter?: string) => report.details.push({ site, series: bookmark.Title, chapter, reason });
+                const skip = (reason: string, chapter: string) => {
+                    detail(reason, chapter);
+                    report.skipped[reason] = (report.skipped[reason] || 0) + 1;
+                };
+                const reason = bookmark.IsOrphaned ? 'website missing'
+                    : policy.Blocked(site) ? policy.Status(site)
+                        : pref.cadence === 'suspended' ? 'series suspended'
+                            : automatic && pref.cadence === 'completed' ? 'completed'
+                                : automatic && pref.retryListAt > Date.now() ? 'chapter list cooldown'
+                                    : automatic && !changed && (!probe || mediaProbe && pref.checked >= policy.sites[site].media.until)
+                                        && !due(pref, this.settings.OpenScope().Get<Numeric>(Key.DownloadScheduleInterval).Value) ? 'not due'
+                                        : probe && (testing.has(site) || mediaProbe && (check || verify)) ? 'awaiting recovery test' : '';
+                if (reason) {
+                    detail(reason);
                     report.skippedSeries++;
                     continue;
                 }
@@ -114,19 +175,42 @@ export class AutoDownloadScheduler {
                 }
                 report.current = bookmark.Title;
                 this.Report.Value = { ...report };
+                if (!policy.CanStart(site, mediaProbe ? 'media' : 'list')) {
+                    detail('awaiting website recovery');
+                    report.skippedSeries++;
+                    continue;
+                }
+                if (probe) testing.add(site);
+                const operation = policy.Begin(site);
                 try {
                     await bookmark.Update();
                 } catch (error) {
-                    policy.Failure(site, 'list', error);
+                    const category = classify(error);
+                    if (!['offline', 'cancelled', 'disk', 'storage', 'rate limit'].includes(category)) deferList(pref);
+                    policy.Failure(site, 'list', error, bookmark.StorageKey);
+                    detail(`chapter list: ${category}`);
                     report.failed++;
                     await policy.Log({ site, series: bookmark.Title, chapter: '', result: classify(error), detail: String(error) });
                     continue;
-                }
+                } finally { operation.finish(); }
                 if (this.cancelled) break;
-                policy.Success(site, 'list');
+                policy.Success(site, 'list', probe && !mediaProbe);
+                delete pref.listFailures;
+                delete pref.retryListAt;
                 try {
                     await this.flags.LoadContainerFlags(bookmark);
                     const entries = bookmark.Entries.Value.filter((item): item is Chapter => item instanceof Chapter);
+                    const byId = new Map(entries.map(chapter => [chapter.Identifier, chapter]));
+                    for (const { key, failure } of records) {
+                        const explicit = bookmark.ChapterAccess?.get(failure.id);
+                        const access = explicit ?? byId.get(failure.id)?.Access ?? 'unknown';
+                        if (reviewFailure(failure, revision, access, explicit !== undefined)) {
+                            await this.manager.SaveReview(key);
+                        }
+                    }
+                    for (const [id, access] of bookmark.ChapterAccess ?? []) {
+                        if (!byId.has(id) && isRestricted(access)) skip(access, records.find(r => r.failure.id === id)?.failure.chapter ?? id);
+                    }
                     const latest = entries[0]?.Identifier;
                     if (latest !== pref.latest) {
                         if (pref.changed) pref.monthly = Date.now() - pref.changed >= 20 * Day;
@@ -134,6 +218,7 @@ export class AutoDownloadScheduler {
                         pref.changed = Date.now();
                     }
                     const unseen = new Set(automatic || check ? await bookmark.GetUnflaggedContent() : []);
+                    if (!entries.length && !bookmark.ChapterAccess?.size) detail('empty chapter list');
                     if (check) {
                         report.found += unseen.size;
                         report.checked++;
@@ -144,6 +229,8 @@ export class AutoDownloadScheduler {
                     const candidates: Chapter[] = [];
                     for (const chapter of entries.reverse()) {
                         if (this.cancelled) break;
+                        const key = downloadKey(chapter);
+                        if (recovered && (!this.manager.Recovered(key) || chapter.Access !== 'viewable')) continue;
                         const number = chapterNumber(chapter.Title);
                         const group = pref.primary || bookmark.StorageKey;
                         const alias = linked.has(group) && number !== undefined ? `${group}::${number + (pref.offset || 0)}` : '';
@@ -151,12 +238,16 @@ export class AutoDownloadScheduler {
                         const state = await this.scanner.Inspect(chapter, verify);
                         if (state === 'stored' || state === 'moved' || state === 'removed') {
                             if (alias) claimed.add(alias);
-                            report.skipped.stored = (report.skipped.stored ?? 0) + 1;
+                            skip(state === 'removed' ? 'removed by retention' : state, chapter.Title);
                             continue;
                         }
-                        if (verify || automatic && !unseen.has(chapter)) continue;
+                        if (verify) continue;
+                        if (automatic && !unseen.has(chapter)) {
+                            skip('viewed or reading', chapter.Title);
+                            continue;
+                        }
                         if (paths.has(path) || alias && claimed.has(alias)) {
-                            report.skipped.duplicate = (report.skipped.duplicate ?? 0) + 1;
+                            skip('duplicate', chapter.Title);
                             continue;
                         }
                         paths.add(path);
@@ -165,15 +256,19 @@ export class AutoDownloadScheduler {
                     }
                     if (!this.cancelled && candidates.length) {
                         report.found += candidates.length;
-                        const result = await this.manager.EnqueueWithOptions(candidates);
+                        const result = await this.manager.EnqueueWithOptions(candidates, {
+                            probeKey: mediaProbe ? candidates.map(downloadKey).find(key => this.manager.ProbeCandidate(key)) : undefined,
+                            recovered, entries, onSkip: (item, reason) => detail(reason, item.Title)
+                        });
                         report.accepted += result.accepted;
                         for (const [reason, count] of Object.entries(result.skipped)) report.skipped[reason] = (report.skipped[reason] ?? 0) + count;
                     }
                     if (!this.cancelled) {
                         report.checked++;
-                        if (!verify) pref.checked = Date.now();
+                        if (!verify && !recovered) pref.checked = Date.now();
                     }
                 } catch (error) {
+                    detail('local error');
                     report.failed++;
                     await policy.Log({ site, series: bookmark.Title, chapter: '', result: 'local error', detail: String(error) });
                 }
@@ -184,6 +279,7 @@ export class AutoDownloadScheduler {
             report.cancelled = this.cancelled;
             report.finished = Date.now();
             report.current = '';
+            if (mode === 'all') this.LastAll = report;
             this.Report.Value = { ...report };
             await policy.Save();
         }

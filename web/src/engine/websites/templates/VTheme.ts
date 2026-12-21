@@ -67,7 +67,11 @@ export class VTheme extends DecoratableMangaScraper {
             for (let page = 0, run = true; run; page++) {
                 const { post: { chapters: chaptersData } } = await this.FetchAPI<APIChapters>(`./chapters?postId=${manga.Identifier}&take=100&skip=${page * 100}`);
                 const chapters = chaptersData
-                    .filter(({ isLocked, chapterPurchased }) => !isLocked || chapterPurchased)
+                    .filter(({ isLocked, chapterPurchased, slug, mangaPost }) => {
+                        const available = !isLocked || chapterPurchased;
+                        manga.ChapterAccess.set(`/series/${mangaPost.slug}/${slug}`, available ? 'viewable' : 'paid');
+                        return available;
+                    })
                     .map(({ number, title, slug: chapterSlug, mangaPost: { slug: mangaSlug } }) => {
                         title = 'Chapter ' + number + (title ? ` - ${title}` : '');
                         return new Chapter(this, manga, `/series/${mangaSlug}/${chapterSlug}`, title);

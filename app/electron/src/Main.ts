@@ -1,6 +1,6 @@
 import path from 'path';
 import fs from 'fs/promises';
-import { app } from 'electron';
+import { app, Menu, Tray } from 'electron';
 import { Command } from 'commander';
 import { Logger } from './Logger';
 import { IPC } from './ipc/InterProcessCommunication';
@@ -12,7 +12,7 @@ import { RemoteBrowserWindowController } from './ipc/RemoteBrowserWindow';
 import { RPCServer } from '../../src/rpc/Server';
 import { RemoteProcedureCallManager } from './ipc/RemoteProcedureCallManager';
 import { RemoteProcedureCallContract } from './ipc/RemoteProcedureCallContract';
-import { downloadOutput } from '../../src/DownloadOutput';
+import { downloadOutput, verifyFolder } from '../../src/DownloadOutput';
 import { Channels } from './ipc/InterProcessCommunicationChannels';
 process.env['ELECTRON_DISABLE_SECURITY_WARNINGS'] = 'true';
 
@@ -79,6 +79,22 @@ async function CreateApplicationWindow(): Promise<ApplicationWindow> {
     });
 
     win.setMenuBarVisibility(false);
+    if (process.env.HARUNEKO_TRAY === '1') {
+        const tray = new Tray(path.join(app.getAppPath(), 'tray.png'));
+        let quitting = false;
+        app.on('before-quit', () => { quitting = true; });
+        tray.setToolTip('HaruNeko');
+        tray.setContextMenu(Menu.buildFromTemplate([
+            { label: 'Show HaruNeko', click: () => win.show() },
+            { label: 'Quit', click: () => app.quit() }
+        ]));
+        tray.on('click', () => win.show());
+        win.on('close', event => {
+            if (quitting || tray.isDestroyed()) return;
+            event.preventDefault();
+            win.hide();
+        });
+    }
     win.on('closed', () => app.quit());
 
     return win;
@@ -93,10 +109,21 @@ function CheckHostPermission(url: string, appURI: URL) {
 }
 
 function UpdatePermissions(session: Electron.Session, appURI: URL) {
-    session.setPermissionCheckHandler((webContents, permission, requestingOrigin) => CheckHostPermission(requestingOrigin, appURI));
+    // Electron reports the native directory during queryPermission, even
+    // when a file obtained through the handle has no webUtils path.
+    let directory = '';
+    session.setPermissionCheckHandler((_, permission, requestingOrigin, details) => {
+        if (!CheckHostPermission(requestingOrigin, appURI)) return false;
+        if (permission === 'fileSystem' && details.isDirectory && details.fileAccessType === 'writable'
+            && new URL(requestingOrigin).origin === appURI.origin) directory = details.filePath ?? '';
+        return true;
+    });
     session.setPermissionRequestHandler((webContents, permission, callback, details) => callback(CheckHostPermission(details.requestingUrl, appURI)));
     // TODO: May remove the following workaround when https://github.com/electron/electron/issues/41957 is solved
     session.on('file-system-access-restricted', (event, details, callback) => callback(CheckHostPermission(details.origin, appURI) ? 'allow' : 'deny'));
+    // A concurrent operation might have checked a different directory.
+    // Never return the hint unless the selected handle created the marker there.
+    return (root: string, marker: string) => verifyFolder(root || directory, marker);
 }
 
 async function OpenWindow(): Promise<void> {
@@ -109,13 +136,14 @@ async function OpenWindow(): Promise<void> {
         await app.whenReady();
         const win = await CreateApplicationWindow();
         const uri = new URL(argv.origin ?? manifest.url ?? 'about:blank');
-        UpdatePermissions(win.webContents.session, uri);
+        const verifyMediaFolder = UpdatePermissions(win.webContents.session, uri);
 
         new Logger(win.webContents);
         const ipc = new IPC(win.webContents);
         const contract = new RemoteProcedureCallContract(ipc, win.webContents);
         ipc.Handle(Channels.RemoteProcedureCallContract.OpenPath, contract.ShowItemInFolder.bind(contract));
         ipc.Handle(Channels.RemoteProcedureCallContract.Output, downloadOutput);
+        ipc.Handle(Channels.RemoteProcedureCallContract.VerifyFolder, verifyMediaFolder);
         const rpc = new RPCServer('/hakuneko', contract);
         new RemoteProcedureCallManager(rpc, ipc);
         new FetchProvider(ipc, win.webContents);

@@ -91,7 +91,7 @@ export class HeanCMS extends DecoratableMangaScraper {
         const { data, paywall, chapter: { chapter_data, storage } } = await this.FetchAPI<APIPages>(`./chapter/${mangaSlug}/${chapterSlug}`);
 
         if (paywall) {
-            throw new Exception(R.Plugin_Common_Chapter_UnavailableError);
+            throw Object.assign(new Exception(R.Plugin_Common_Chapter_UnavailableError), { status: 402 });
         }
 
         //old API vs new

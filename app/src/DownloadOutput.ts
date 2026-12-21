@@ -1,4 +1,4 @@
-import { realpath, statfs } from 'node:fs/promises';
+import { lstat, realpath, statfs } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -8,6 +8,14 @@ export function outputPath(root: string, segments: string[]) {
         throw new Error('Invalid download path');
     }
     return path.join(root, ...segments);
+}
+
+// Verify the transient, randomly named file created through the user's
+// directory handle. Never accept arbitrary filenames or follow symlinks.
+export async function verifyFolder(root: string, marker: string) {
+    if (!root || typeof marker !== 'string' || !/^haruneko-[0-9a-f-]{36}\.tmp$/.test(marker)) return '';
+    const info = await lstat(outputPath(root, [marker])).catch(() => undefined);
+    return info?.isFile() && info.size === 0 ? root : '';
 }
 
 export async function downloadOutput(root: string, command: string, segments: string[]) {
