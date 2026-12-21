@@ -1,202 +1,198 @@
 <script lang="ts">
-    import { fly } from 'svelte/transition';
-    import { CopyButton, ExpandableTile } from 'carbon-components-svelte';
-    import DocumentDownload from 'carbon-icons-svelte/lib/DocumentDownload.svelte';
-
-    import { DownloadTask, Status } from '../../../engine/DownloadTask';
-    import DownloadManagerTask from './DownloadManagerTask.svelte';
+    import { onMount, tick } from 'svelte';
+    import { CopyButton } from 'carbon-components-svelte';
+    import { Status, type DownloadTask } from '../../../engine/DownloadTask';
+    import type { DownloadQueue } from '../stores/DownloadQueue.svelte';
+    import DownloadAll from './DownloadAll.svelte';
     import DownloadDashboard from './DownloadDashboard.svelte';
-    import { onDestroy } from 'svelte';
+    import DownloadManagerTask from './DownloadManagerTask.svelte';
+    import DownloadPages from './DownloadPages.svelte';
+    import DownloadWebsites from './DownloadWebsites.svelte';
+    import { needsAttention, websiteStates } from './WebsiteHealth';
 
-    let taskerror: DownloadTask = $state();
-    let downloadTasks: DownloadTask[] = $state(HakuNeko.DownloadManager.Queue.Value);
+    let { queue }: { queue: DownloadQueue } = $props();
+    const manager = HakuNeko.DownloadManager;
+    const policy = manager.Policy;
+    const auto = HakuNeko.AutoDownloadScheduler;
+    const tabs = ['Queue', 'Websites', 'Failures', 'Library', 'Indicators', 'Settings & History'] as const;
+    type Tab = typeof tabs[number];
+    let tab = $state<Tab>('Queue');
+    let panel: HTMLDivElement;
+    const positions = new Map<Tab, number>();
+    let taskerror = $state<DownloadTask>();
+    let seriesPage = $state(0);
+    let expanded = $state<Record<string, boolean>>({});
+    let pages = $state<Record<string, number>>({});
+    const counts = $derived(queue.counts);
+    let report = $state.raw(auto.Report.Value);
+    let paused = $state(policy.settings.paused);
+    let warning = $state(policy.warning);
+    let now = $state(Date.now());
+    let revision = $state(policy.Changed.Value);
+    const attention = $derived.by(() => {
+        const sites = Object.values(policy.sites);
+        return sites.filter(site => needsAttention(websiteStates(site, now))).length;
+    });
 
-    const changed = (tasks: DownloadTask[]) => downloadTasks = [...tasks];
-    HakuNeko.DownloadManager.Queue.Subscribe(changed);
-    onDestroy(() => HakuNeko.DownloadManager.Queue.Unsubscribe(changed));
-
-    let groupedJobs = $derived(Object.groupBy(
-        downloadTasks,
-        (elt) => `${elt.Media.Parent.Parent.Identifier}::${elt.Media.Parent.Identifier}`,
-    ));
-
-    function onUpdate() {
-        downloadTasks = [...downloadTasks];
+    // Queue membership changes less often than statuses. Keep the lookup
+    // independent of progress, filters and policy notifications.
+    const byKey = $derived.by(() => {
+        const jobs = new Map<string, DownloadTask>();
+        for (const group of queue.groups) {
+            for (const job of group.jobs) jobs.set(manager.GetDownloadKey(job), job);
+        }
+        return jobs;
+    });
+    function readFailures() {
+        return manager.Failures.filter(entry => {
+            const job = byKey.get(entry.key);
+            return !job || job.Status.Value === Status.Failed || job.Status.Value === Status.Completed;
+        });
     }
+    let failures = $state.raw(readFailures());
+    onMount(() => {
+        let frame: number;
+        const refresh = () => {
+            frame = undefined;
+            revision = policy.Changed.Value;
+            paused = policy.settings.paused;
+            warning = policy.warning;
+            now = Date.now();
+            failures = readFailures();
+        };
+        const schedule = () => frame ??= requestAnimationFrame(refresh);
+        const updateReport = () => {
+            report = auto.Report.Value;
+            if (report?.finished) schedule();
+        };
+        policy.Changed.Subscribe(schedule);
+        manager.Queue.Subscribe(schedule);
+        auto.Report.Subscribe(updateReport);
+        const clock = setInterval(schedule, 30000);
+        return () => {
+            clearInterval(clock);
+            cancelAnimationFrame(frame);
+            policy.Changed.Unsubscribe(schedule);
+            manager.Queue.Unsubscribe(schedule);
+            auto.Report.Unsubscribe(updateReport);
+        };
+    });
 
-    function copyErrorToClipBoard(task: DownloadTask) {
-        let message = `${task.Media.Title}\r\n`;
-        message += task.Errors.Value.map((error) => {
-            return `${error.message}\r\n > ${error.stack}`;
-        }).join('\r\n-------------------\r\n');
-
-        void navigator.clipboard.writeText(message);
+    async function select(next: Tab) {
+        if (tab === next) return;
+        positions.set(tab, panel.scrollTop);
+        taskerror = undefined;
+        tab = next;
+        await tick();
+        panel.scrollTop = positions.get(next) ?? 0;
+    }
+    function navigate(event: KeyboardEvent, index: number) {
+        const target = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[event.key];
+        if (target === undefined) return;
+        event.preventDefault();
+        const next = (target + tabs.length) % tabs.length;
+        document.getElementById(`downloads-tab-${next}`).focus();
+        void select(tabs[next]);
+    }
+    function copyErrors(task: DownloadTask) {
+        const errors = task.Errors.Value.map(error => `${error.message}\r\n > ${error.stack}`);
+        void navigator.clipboard.writeText(`${task.Media.Title}\r\n${errors.join('\r\n-------------------\r\n')}`);
     }
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-    id="downloadmanager"
-    onclick={(e) => {
-        taskerror = undefined;
-        e.stopPropagation();
-    }}
->
-    <div id="tasks">
-        <DownloadDashboard />
-        {#if downloadTasks.length > 0}
-            {#each Object.entries(groupedJobs) as [media, mediajobs] (media)}
-                {@const completed = mediajobs.filter(
-                    (job) => job.Status.Value === Status.Completed,
-                ).length}
-                {@const failed = mediajobs.filter(
-                    (job) => job.Status.Value === Status.Failed,
-                ).length}
-                {@const processing = mediajobs.filter((job) =>
-                    [Status.Downloading, Status.Processing].includes(
-                        job.Status.Value,
-                    ),
-                ).length}
-                <ExpandableTile tileCollapsedLabel="Details">
-                    {#snippet above()}
-                                        <div >
-                            <h6>
-                                {mediajobs[0].Media.Parent.Title} [{mediajobs[0]
-                                    .Media.Parent.Parent.Title}]
-                            </h6>
-                            <div class="total">
-                                <div
-                                    class="bar val-processing"
-                                    style:flex-basis="{(processing /
-                                        mediajobs.length) *
-                                        100}%"
-                                ></div>
-                                <div
-                                    class="bar val-completed"
-                                    style:flex-basis="{(completed /
-                                        mediajobs.length) *
-                                        100}%"
-                                ></div>
-                                <div
-                                    class="bar val-failed"
-                                    style:flex-basis="{(failed / mediajobs.length) *
-                                        100}%"
-                                ></div>
-                                <div
-                                    class="bar val-pending"
-                                    style:flex-basis="{((mediajobs.length -
-                                        completed -
-                                        failed -
-                                        processing) /
-                                        mediajobs.length) *
-                                        100}%"
-                                ></div>
-                            </div>
-                        </div>
-                                    {/snippet}
-                    {#snippet below()}
-                                        <div  class="below">
-                            {#each mediajobs as job (job)}
-                                <DownloadManagerTask
-                                    {job}
-                                    bind:taskerror
-                                    {onUpdate}
-                                ></DownloadManagerTask>
-                            {/each}
-                        </div>
-                    {/snippet}
-                </ExpandableTile>
-            {/each}
-        {:else}
-            <div>
-                <DocumentDownload size={32}></DocumentDownload> No tasks in queues
-            </div>
-        {/if}
+<div id="downloadmanager">
+    <header>
+        <DownloadAll />
+        <div class="actions">
+            <button onclick={() => manager.Control(paused ? 'resume' : 'pause')}>{paused ? 'Resume all' : 'Pause all'}</button>
+            <button disabled={!!report && !report.finished} onclick={() => auto.Run('check')}>Check for updates</button>
+            {#if report?.finished}<span>Last check {new Date(report.finished).toLocaleString()}</span>{/if}
+        </div>
+        <div class="actions">
+            <progress aria-label="Chapters completed" max={queue.total || 1} value={counts.completed}></progress>
+            <span>{counts.downloading + counts.processing} active · {counts.queued} queued · {counts.paused} paused · {counts.completed} completed · {counts.failed} failed</span>
+        </div>
+        {#if warning}<p role="status">{warning}</p>{/if}
+    </header>
+    <div role="tablist" aria-label="Downloads">
+        {#each tabs as name, index}
+            {@const badge = name === 'Websites' ? attention : name === 'Failures' ? failures.length : 0}
+            <button role="tab" id="downloads-tab-{index}" aria-controls="downloads-panel" aria-selected={name === tab}
+                tabindex={name === tab ? 0 : -1} onclick={() => select(name)} onkeydown={event => navigate(event, index)}>
+                {name}{#if badge}<strong>{badge}</strong>{/if}
+            </button>
+        {/each}
     </div>
-
+    <div role="tabpanel" tabindex="0" id="downloads-panel" aria-labelledby="downloads-tab-{tabs.indexOf(tab)}" bind:this={panel}>
+        {#if tab === 'Queue'}
+            <DownloadPages count={queue.groups.length} bind:page={seriesPage} label="Series" />
+            {#each queue.groups.slice(seriesPage * 50, (seriesPage + 1) * 50) as group (group.key)}
+                {@const { key, jobs, counts: stats } = group}
+                {@const series = jobs[0].Media.Parent}
+                {@const active = stats.downloading + stats.processing}
+                <button class="series" aria-expanded={!!expanded[key]} onclick={() => {
+                    pages[key] ??= 0;
+                    expanded[key] = !expanded[key];
+                }}>
+                    <b>{expanded[key] ? '▾' : '▸'} {series.Title} · {series.Parent.Title}</b>
+                    <span>{stats.completed}/{jobs.length} completed · {active} active · {stats.paused} paused · {stats.failed} failed</span>
+                    <span class="bar">
+                        <span style:width="{100 * stats.completed / jobs.length}%"></span>
+                        <span style:width="{100 * active / jobs.length}%"></span>
+                        <span style:width="{100 * stats.failed / jobs.length}%"></span>
+                    </span>
+                </button>
+                {#if expanded[key]}
+                    <DownloadPages count={jobs.length} bind:page={pages[key]} label={series.Title} />
+                    {#each jobs.slice(pages[key] * 50, (pages[key] + 1) * 50) as job (job)}
+                        <DownloadManagerTask {job} bind:taskerror />
+                    {/each}
+                {/if}
+            {:else}
+                <p class="empty">No tasks in queue.</p>
+            {/each}
+        {/if}
+        <DownloadWebsites active={tab === 'Websites'} {now} {revision} />
+        <DownloadDashboard {tab} {failures} {revision} {report} {counts} />
+    </div>
     {#if taskerror}
-        <div
-            id="taskerrors"
-            transition:fly={{ x: 200, duration: 500 }}
-        >
-            <div class="copy">
-                <CopyButton
-                    text="Copy error messages"
-                    copy={() => {
-                        copyErrorToClipBoard(taskerror);
-                    }}
-                ></CopyButton>
-                <h4>{taskerror.Media.Title}</h4>
-            </div>
+        <aside id="taskerrors">
+            <button onclick={() => taskerror = undefined}>Close errors</button>
+            <CopyButton text="Copy error messages" copy={() => copyErrors(taskerror)} />
+            <h4>{taskerror.Media.Title}</h4>
             {#each taskerror.Errors.Value as error}
                 <div>{error.message}</div>
                 <pre>{error.stack}</pre>
                 <hr />
             {/each}
-        </div>
+        </aside>
     {/if}
 </div>
 
 <style>
-    #tasks {
-        height: 70vh;
+    #downloadmanager { height: 68vh; display: flex; flex-direction: column; overflow-wrap: anywhere; font-size: .875rem; }
+    header { max-height: 40%; overflow: auto; flex-shrink: 0; }
+    .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
+    [role=tablist] { display: flex; flex: none; overflow-x: auto; border-bottom: 1px solid var(--cds-border-subtle); }
+    [role=tab] { flex: 1 0 auto; border: none; border-bottom: 3px solid transparent; padding: .75rem; }
+    [role=tab][aria-selected=true] { border-color: var(--cds-link-primary, #78a9ff); font-weight: 600; }
+    strong { margin-left: .4rem; border-radius: 1rem; padding: .1rem .4rem; background: var(--cds-support-warning, #f1c21b); color: #161616; }
+    [role=tabpanel] { overflow: auto; flex: 1; padding: .5rem .25rem 1rem; }
+    #downloadmanager :global(button:not(.bx--btn, .bx--copy-btn)) { cursor: pointer; }
+    #downloadmanager :global(nav button), .actions button, [role=tab], .series {
+        color: inherit; background: var(--cds-layer, #333); min-height: 2rem;
     }
-    #taskerrors {
-        height: 100%; /* 100% Full-height */
-        width: 50%; /* 0 width - change this with JavaScript */
-        position: fixed; /* Stay in place */
-        z-index: 1; /* Stay on top */
-        top: 0; /* Stay at the top */
-        right: 0;
-        overflow: auto;
-        padding: 1em;
-        padding-top: 3em;
-        background-color: var(--cds-layer-accent-hover);
-        border-left: 5px solid var(--cds-border-subtle-selected);
-    }
-    .copy {
-        margin-bottom: 1em;
-    }
-    .copy :global(.bx--copy-btn) {
-        display: inline-block;
-    }
-    .copy h4 {
-        display: inline;
-        margin-left: 1em;
-    }
-
-    .below {
-        margin-bottom: 1em;
-    }
-
-    .total {
-        border-radius: 0.5em;
-        overflow: hidden;
-        height: 1.2em;
-        display: flex;
-        align-items: stretch;
-        justify-content: flex-start;
-        margin: 0.5em;
-    }
-
-    .total .bar {
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        transition: width 1s ease-in-out;
-    }
-
-    .total .val-completed {
-        background-color: var(--cds-support-success);
-    }
-    .total .val-failed {
-        background-color: var(--cds-support-error);
-    }
-    .total .val-processing {
-        background-color: var(--cds-support-info-inverse);
-    }
-    .total .val-pending {
-        background-color: var(--cds-background-active);
-    }
+    #downloadmanager :global(nav button), .actions button { border: 1px solid var(--cds-border-strong, #888); padding: .4rem .65rem; }
+    #downloadmanager :global(button:disabled) { opacity: .55; cursor: default; }
+    #downloadmanager :global(:focus-visible) { outline: 2px solid var(--cds-focus, #78a9ff); outline-offset: -2px; }
+    [role=tab]:hover, .actions button:hover:enabled, .series:hover { background: var(--cds-layer-hover, #555); }
+    .series { display: flex; gap: .5rem; flex-wrap: wrap; width: 100%; justify-content: space-between; text-align: left;
+        border: none; padding: .75rem; margin-bottom: .25rem; }
+    .bar { display: flex; width: 100%; height: .5rem; background: var(--cds-background-active); }
+    .bar span:first-child { background: var(--cds-support-success); }
+    .bar span:nth-child(2) { background: var(--cds-link-primary); }
+    .bar span:last-child { background: var(--cds-support-error); }
+    .empty { padding: 2rem; text-align: center; }
+    #taskerrors { position: absolute; inset: 0 0 0 35%; z-index: 1; padding: 1rem; overflow: auto;
+        background: var(--cds-layer, #333); border-left: 3px solid var(--cds-border-subtle-selected); }
 </style>
