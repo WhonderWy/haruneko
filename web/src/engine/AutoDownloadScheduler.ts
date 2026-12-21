@@ -1,6 +1,6 @@
 import { downloadKey, type DownloadManager, type QueueResult } from './DownloadManager';
 import { isRestricted, reviewFailure } from './DownloadRecovery';
-import { chapterDisplay } from './ChapterIndicators';
+import { chapterDisplay, chapterPageUrl, pageUrl } from './ChapterIndicators';
 import type { DownloadDirectoryScanner } from './DownloadDirectoryScanner';
 import { chapterNumber, classify, Day, interval, inWindow, type SeriesPolicy } from './DownloadPolicy';
 import { Chapter, MangaPlugin } from './providers/MangaPlugin';
@@ -16,7 +16,7 @@ type Mode = 'automatic' | 'check' | 'all' | 'verify' | 'recovered';
 type Report = QueueResult & {
     mode: Mode; total: number; checked: number; failed: number; skippedSeries: number;
     found: number; current: string; finished?: number; error?: string; cancelled?: boolean;
-    details: { site: string; series: string; chapter?: string; reason: string; text?: string; indicator?: string }[];
+    details: { site: string; series: string; chapter?: string; reason: string; text?: string; indicator?: string; url?: string; inferred?: string }[];
 };
 
 export function nextCheck(pref: SeriesPolicy, days: number, now = Date.now()) {
@@ -152,18 +152,33 @@ export class AutoDownloadScheduler {
                 const changed = revision && records.some(({ failure }) => revision !== (failure.reviewed ?? failure.revision));
                 const probe = policy.Status(site) === 'testing';
                 const mediaProbe = probe && !policy.sites[site].list?.until;
+                const loggedSkips = new Set<string>();
+                const logSkip = (reason: string, chapter: Chapter) => {
+                    if (!['paid', 'login required', 'region restricted', 'unreleased', 'removed', 'restricted'].includes(reason)) return;
+                    const key = `${downloadKey(chapter)}::${reason}`;
+                    if (loggedSkips.has(key)) return;
+                    loggedSkips.add(key);
+                    const inferred = this.manager.Inferred(chapter);
+                    const display = chapterDisplay(chapter, policy.sites[site]?.indicators);
+                    void policy.Log({ site, series: bookmark.Title, chapter: chapter.Title, result: `skipped: ${reason}`,
+                        detail: inferred ? `Inferred from ${inferred.source} · ${display.text}` : display.match ? `${display.match.label} · ${display.text}` : display.text,
+                        url: chapterPageUrl(chapter) });
+                };
                 const detail = (reason: string, chapter?: Chapter | string) => {
                     const row = { site, series: bookmark.Title, reason };
                     if (chapter instanceof Chapter) {
                         const display = chapterDisplay(chapter, policy.sites[site]?.indicators);
+                        const inferred = this.manager.Inferred(chapter);
                         report.details.push({ ...row, chapter: chapter.Title,
                             text: display.text !== chapter.Title ? display.text : undefined,
-                            indicator: display.match?.label ?? (isRestricted(chapter.Access) ? display.badge : undefined) });
+                            indicator: display.match?.label ?? (isRestricted(chapter.Access) ? display.badge : undefined),
+                            url: chapterPageUrl(chapter), inferred: inferred ? `same row as ${inferred.source}` : undefined });
                     } else report.details.push({ ...row, chapter });
                 };
                 const skip = (reason: string, chapter: Chapter | string) => {
                     detail(reason, chapter);
                     report.skipped[reason] = (report.skipped[reason] || 0) + 1;
+                    if (chapter instanceof Chapter) logSkip(reason, chapter);
                 };
                 const reason = bookmark.IsOrphaned ? 'website missing'
                     : policy.Blocked(site) ? policy.Status(site)
@@ -199,7 +214,9 @@ export class AutoDownloadScheduler {
                     policy.Failure(site, 'list', error, bookmark.StorageKey);
                     detail(`chapter list: ${category}`);
                     report.failed++;
-                    await policy.Log({ site, series: bookmark.Title, chapter: '', result: classify(error), detail: String(error) });
+                    let listUrl: string | undefined;
+                    try { if (bookmark.Parent instanceof MangaPlugin) listUrl = pageUrl(bookmark.Parent.URI, bookmark.Identifier); } catch { /* no usable base URL */ }
+                    await policy.Log({ site, series: bookmark.Title, chapter: '', result: classify(error), detail: String(error), url: listUrl });
                     continue;
                 } finally { operation.finish(); }
                 if (this.cancelled) break;
@@ -210,6 +227,7 @@ export class AutoDownloadScheduler {
                     await this.flags.LoadContainerFlags(bookmark);
                     const entries = bookmark.Entries.Value.filter((item): item is Chapter => item instanceof Chapter);
                     await this.manager.RefreshChapters(entries);
+                    this.manager.LearnFromEntries(entries);
                     const byId = new Map(entries.map(chapter => [chapter.Identifier, chapter]));
                     for (const { key, failure } of records) {
                         const chapter = byId.get(failure.id);
@@ -290,7 +308,10 @@ export class AutoDownloadScheduler {
                                 if (alias) claimed.add(alias);
                                 return true;
                             },
-                            onSkip: (item, reason) => detail(reason, item instanceof Chapter ? item : item.Title)
+                            onSkip: (item, reason) => {
+                                detail(reason, item instanceof Chapter ? item : item.Title);
+                                if (item instanceof Chapter) logSkip(reason, item);
+                            }
                         });
                         report.accepted += result.accepted;
                         for (const [reason, count] of Object.entries(result.skipped)) report.skipped[reason] = (report.skipped[reason] ?? 0) + count;

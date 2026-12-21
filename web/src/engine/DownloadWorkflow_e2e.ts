@@ -25,7 +25,15 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
         const canvas = document.createElement('canvas');
         const image = await new Promise<Blob>(resolve => canvas.toBlob(resolve));
         const bookmarks = [];
+        const dashboard = document.querySelector('#downloadmanager');
+        const tab = async (label: string) => {
+            const button = [...dashboard.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(el => el.textContent.trim().startsWith(label));
+            button.click();
+            await new Promise(requestAnimationFrame);
+            if (button.getAttribute('aria-selected') !== 'true') throw new Error(`Could not select ${label}`);
+        };
         try {
+            if (dashboard.querySelector('select, .task')) throw new Error('Inactive sections rendered on open');
             if (!site.ParserRevision) throw new Error('No production parser revision');
             if (typeof window.showDirectoryPicker !== 'function') throw new Error('Media Directory picker unavailable');
             if (await app.MediaFolder.Verify(nativeRoot) || await app.MediaFolder.Resolve()) throw new Error('Accepted unrelated native folder');
@@ -79,6 +87,14 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
             const repair = app.DownloadDirectoryScanner.repairs.map(chapter => chapter.Parent.Identifier);
             await app.DownloadManager.Control('pause');
             const retry = await app.AutoDownloadScheduler.CheckAndDownload();
+            if (dashboard.querySelector('.task')) throw new Error('Collapsed tasks mounted');
+            dashboard.querySelector<HTMLButtonElement>('.series').click();
+            await Promise.resolve();
+            if (!dashboard.querySelector('.task')) throw new Error('Expanded tasks missing');
+            await tab('Failures');
+            if (dashboard.querySelector('.task')) throw new Error('Inactive tasks retained');
+            dashboard.querySelector('summary').click();
+            await new Promise(requestAnimationFrame);
             const reason = document.querySelector<HTMLSelectElement>('#skip-reason');
             reason.value = 'Chapters · stored';
             reason.dispatchEvent(new Event('change'));
@@ -94,6 +110,7 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
                 });
             }
             await app.DownloadManager.Policy.Save();
+            await new Promise(requestAnimationFrame);
             const statuses = [];
             const filter = document.querySelector<HTMLSelectElement>('#failure-filter');
             for (const status of ['', 'Needs review', 'Unavailable']) {
@@ -117,13 +134,18 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
             policy.Site(site.Identifier).media.until = Date.now() - 1;
             policy.Success(site.Identifier, 'media', true);
             await policy.Save();
-            const dashboard = document.querySelector('#downloadmanager');
+            await tab('Library');
             const seriesSelect = [...dashboard.querySelectorAll('select')].find(el => el.options[0]?.text === 'Choose series');
             seriesSelect.value = bookmarks[0].StorageKey;
             seriesSelect.dispatchEvent(new Event('change'));
             await Promise.resolve();
             const nextCheck = seriesSelect.closest('details').textContent.includes(`Next check: ${app.AutoDownloadScheduler.NextCheck(bookmarks[0])}`);
+            await tab('Websites');
+            dashboard.querySelector('summary').click();
+            await new Promise(requestAnimationFrame);
             const logged = dashboard.textContent.includes('Test outage');
+            await tab('Failures');
+            if (document.querySelector<HTMLSelectElement>('#skip-reason').value !== 'Chapters · stored') throw new Error('Lost report filter');
             const recovered = [...dashboard.querySelectorAll('button')].find(button => button.textContent.includes('Retry recovered websites (1)'));
             if (!recovered || recovered.disabled) throw new Error('Recovered website retry unavailable');
             const retried = await new Promise<number>(resolve => {
@@ -143,7 +165,8 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
                 <small data-status="準備中">12月1日</small><span hidden>有料</span>`;
             const sample = chapter.Parent.CreateEntry('sample', '第３話 特別編').WithRow(row.querySelector('a'));
             bookmarks[0].Entries.Value.push(sample);
-            const selector = document.querySelector<HTMLSelectElement>('#indicator-site');
+            await tab('Indicators');
+            let selector = document.querySelector<HTMLSelectElement>('#indicator-site');
             if (!selector) throw new Error('Indicator Inspector missing from dashboard');
             selector.closest('details').open = true;
             selector.value = site.Identifier;
@@ -157,6 +180,11 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
             phrase.form.requestSubmit();
             await Promise.resolve();
             const preview = document.querySelector('#indicator-preview').textContent;
+            await tab('Queue');
+            if (!dashboard.querySelector('.task') || dashboard.querySelector('#indicator-site')) throw new Error('Lost expanded series or retained Inspector');
+            await tab('Indicators');
+            selector = document.querySelector<HTMLSelectElement>('#indicator-site');
+            if (preview !== document.querySelector('#indicator-preview').textContent) throw new Error('Lost rule preview');
             const before = app.DownloadManager.Restriction(sample);
             document.querySelector<HTMLButtonElement>('#indicator-apply').click();
             await Promise.resolve();

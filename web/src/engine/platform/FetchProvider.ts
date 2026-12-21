@@ -38,3 +38,5 @@ export const FetchNextProps: typeof instance.FetchNextProps = (request) => insta
 export const FetchWindowScript: typeof instance.FetchWindowScript = (request, script, delay?, timeout?) => instance.FetchWindowScript(request, script, delay, timeout);
 /** {@inheritDoc FetchProvider.FetchWindowPreloadScript} @see {@link FetchProvider.FetchWindowPreloadScript} */
 export const FetchWindowPreloadScript: typeof instance.FetchWindowPreloadScript = (request, preload, script, delay = 0, timeout = 60_000) => instance.FetchWindowPreloadScript(request, preload, script, delay, timeout);
+/** {@inheritDoc FetchProvider.FetchWindowScreenshot} @see {@link FetchProvider.FetchWindowScreenshot} */
+export const FetchWindowScreenshot: typeof instance.FetchWindowScreenshot = (request, identifier, delay?, timeout?) => instance.FetchWindowScreenshot(request, identifier, delay, timeout);

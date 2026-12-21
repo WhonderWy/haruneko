@@ -4,8 +4,6 @@
     import TrashCan from 'carbon-icons-svelte/lib/TrashCan.svelte';
     import WarningHexFilled from 'carbon-icons-svelte/lib/WarningHexFilled.svelte';
 
-    import { onMount, onDestroy } from 'svelte';
-
     import type { DownloadTask } from '../../../engine/DownloadTask';
     import { Status } from '../../../engine/DownloadTask';
     import { Chapter } from '../../../engine/providers/MangaPlugin';
@@ -14,9 +12,8 @@
     interface Props {
         job: DownloadTask;
         taskerror: DownloadTask;
-        onUpdate: () => void;
     };
-    let { job, taskerror = $bindable(), onUpdate }: Props  = $props();
+    let { job, taskerror = $bindable() }: Props = $props();
     let status = $state(Status.Queued);
     let progress = $state(0);
     let restriction = $state('');
@@ -34,30 +31,25 @@
     });
 
 
-    async function OnJobChangedCallback(
-        _progress: number,
-        changedJob: DownloadTask,
-    ) {
-        progress = changedJob.Progress.Value;
-        status = changedJob.Status.Value;
-    }
-
-    async function OnJobStatusChangedCallback(
-        _status: Status,
-        changedJob: DownloadTask,
-    ) {
-        OnJobChangedCallback(changedJob.Progress.Value, changedJob);
-        onUpdate();
-    }
-
-    onMount(() => {
-        OnJobChangedCallback(job.Progress.Value, job);
-        job.Status.Subscribe(OnJobStatusChangedCallback);
-        job.Progress.Subscribe(OnJobChangedCallback);
-    });
-    onDestroy(() => {
-        job.Status.Unsubscribe(OnJobStatusChangedCallback);
-        job.Progress.Unsubscribe(OnJobChangedCallback);
+    $effect(() => {
+        const task = job;
+        let frame: number;
+        const update = () => {
+            progress = task.Progress.Value;
+            status = task.Status.Value;
+        };
+        const schedule = () => frame ??= requestAnimationFrame(() => {
+            frame = undefined;
+            update();
+        });
+        update();
+        task.Status.Subscribe(update);
+        task.Progress.Subscribe(schedule);
+        return () => {
+            cancelAnimationFrame(frame);
+            task.Status.Unsubscribe(update);
+            task.Progress.Unsubscribe(schedule);
+        };
     });
 
     const StatusIcons: Record<Status, 'active' | 'finished' | 'error'> = {

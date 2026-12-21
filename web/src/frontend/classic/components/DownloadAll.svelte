@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onDestroy } from 'svelte';
-    let { compact = false } = $props();
+    let { compact = false, inline = false } = $props();
     const scheduler = HakuNeko.AutoDownloadScheduler;
     let report = $state.raw(scheduler.Report.Value);
     const update = () => report = scheduler.Report.Value;
@@ -9,7 +9,7 @@
     const busy = $derived(report && !report.finished);
 </script>
 
-<div class:compact>
+<div class:compact class:inline>
     <button disabled={busy} onclick={() => scheduler.CheckAndDownload()}
         title="Download missing chapters from all bookmarked series, including viewed chapters">Download ALL series</button>
     {#if busy}
@@ -31,6 +31,7 @@
 
 <style>
     div { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .5rem; }
+    .inline { margin: 0; }
     .compact { margin: 0; font-size: .8rem; }
     button { border: none; background: var(--cds-button-primary, #0f62fe); color: white; padding: .55rem .8rem; cursor: pointer; }
     button:disabled { opacity: .6; cursor: progress; }
