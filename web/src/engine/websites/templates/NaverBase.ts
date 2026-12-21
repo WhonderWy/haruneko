@@ -61,8 +61,8 @@ export class NaverBase extends DecoratableMangaScraper {
     private async GetChaptersFromPage(manga: Manga, page: number): Promise<Chapter[]> {
         const titleId = new URL(manga.Identifier, this.URI).searchParams.get('titleId');
         const { articleList, webtoonLevelCode } = await this.FetchAPI<APIManga>(`./article/list?titleId=${titleId}&page=${page}`);
-        return articleList.filter(chapter => !chapter.charge)
-            .map(({ no, subtitle }) => new Chapter(this, manga, `/${mangaTypeMap.get(webtoonLevelCode)}/detail?titleId=${titleId}&no=${no}`, subtitle));
+        return articleList.map(entry => new Chapter(this, manga, `/${mangaTypeMap.get(webtoonLevelCode)}/detail?titleId=${titleId}&no=${entry.no}`, entry.subtitle)
+            .WithMetadata(entry, entry.charge ? 'paid' : 'viewable'));
     }
 
     private async FetchAPI<T extends JSONElement>(endpoint: string): Promise<T> {

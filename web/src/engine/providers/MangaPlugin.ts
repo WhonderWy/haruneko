@@ -8,6 +8,7 @@ import { NotImplementedError } from '../Error';
 import { CreateChapterExportRegistry } from '../exporters/MangaExporterRegistry';
 import { Observable } from '../Observable';
 import { chapterNumber, seriesKey } from '../DownloadPolicy';
+import { apiRow, type ChapterRow, readChapterRow } from '../ChapterIndicators';
 import { Tags, type Tag } from '../Tags';
 
 const settingsKeyPrefix = 'plugin.';
@@ -144,8 +145,16 @@ export class MangaPlugin extends MediaContainer<Manga> {
 
 export class Manga extends MediaContainer<Chapter> {
     declare readonly Parent: MangaPlugin;
-    // Preserve access evidence for chapters omitted from the reader's list.
+    // Explicit parser evidence is independent of configurable row filters.
     public readonly ChapterAccess = new Map<string, ChapterAccess>();
+    private refresh?: Promise<Chapter[]>;
+    private pendingAccess?: Map<string, ChapterAccess>;
+
+    public get Refreshing() { return !!this.refresh; }
+
+    public SetChapterAccess(id: string, access: ChapterAccess) {
+        (this.pendingAccess ?? this.ChapterAccess).set(id, access);
+    }
 
     constructor(private readonly scraper: MangaScraper, parent: MangaPlugin, identifier: string, title: string, ...tags: Tag[]) {
         super(identifier, title, parent);
@@ -161,8 +170,19 @@ export class Manga extends MediaContainer<Chapter> {
     }
 
     protected PerformUpdate(): Promise<Chapter[]> {
-        this.ChapterAccess.clear();
-        return this.scraper.FetchChapters(this);
+        // A manual refresh can overlap a scheduled check. Only publish a
+        // complete set of evidence, even if a later page fails to load.
+        return this.refresh ??= this.FetchList().finally(() => this.refresh = undefined);
+    }
+
+    private async FetchList() {
+        this.pendingAccess = new Map();
+        try {
+            const chapters = await this.scraper.FetchChapters(this);
+            this.ChapterAccess.clear();
+            for (const [id, access] of this.pendingAccess) this.ChapterAccess.set(id, access);
+            return chapters;
+        } finally { this.pendingAccess = undefined; }
     }
 }
 
@@ -170,6 +190,18 @@ export type ChapterAccess = 'viewable' | 'unknown' | 'paid' | 'login required' |
 
 export class Chapter extends StoreableMediaContainer<Page> {
     declare readonly Parent: Manga;
+    public Row?: ChapterRow;
+
+    public WithRow(element: Element) {
+        this.Row = readChapterRow(element);
+        return this;
+    }
+
+    public WithMetadata(data: object, access?: ChapterAccess) {
+        this.Row = apiRow(this.Title, data);
+        if (access) this.Parent.SetChapterAccess(this.Identifier, access);
+        return this;
+    }
 
     private readonly isStored = new Observable<boolean, Chapter>(false);
     public OutputPath?: string;

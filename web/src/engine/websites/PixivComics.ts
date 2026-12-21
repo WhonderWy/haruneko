@@ -6,6 +6,7 @@ import type { Priority } from '../taskpool/TaskPool';
 import DeScramble from '../transformers/ImageDescrambler';
 import { GetHexFromBytes } from '../BufferEncoder';
 import { HashUTF8 } from '../Crypto';
+import { chapterPageGuard } from './decorators/Common';
 
 type APIResult<T> = {
     data: T;
@@ -95,13 +96,15 @@ export default class extends DecoratableMangaScraper {
     public override async FetchChapters(manga: Manga): Promise<Chapter[]> {
         type This = typeof this;
         return Array.fromAsync(async function* (this: This) {
-            for (let page = 1, run = true; run; page++) {
+            const nextPage = chapterPageGuard();
+            for (let page = 1; ; page++) {
                 const { episodes } = await this.FetchAPI<APIChapters>(`./works/${manga.Identifier}/episodes?page=${page}`);
-                const chapters = episodes.filter(({ readable }) => readable)
-                    .map(({ episode: { id, numbering_title: numberTitle, sub_title: subTitle } }) => {
-                        return new Chapter(this, manga, `${id}`, numberTitle + (!subTitle ? '' : ' - ' + subTitle));
-                    });
-                chapters.length > 0 ? yield* chapters : run = false;
+                if (!nextPage(episodes.map(entry => entry.episode.id))) break;
+                for (const entry of episodes) {
+                    const { id, numbering_title: numberTitle, sub_title: subTitle } = entry.episode;
+                    yield new Chapter(this, manga, `${id}`, numberTitle + (!subTitle ? '' : ' - ' + subTitle))
+                        .WithMetadata({ ...entry, ...entry.episode }, entry.readable ? 'viewable' : 'restricted');
+                }
             }
         }.call(this));
     }

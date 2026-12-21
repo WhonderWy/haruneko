@@ -70,14 +70,11 @@ export default class extends DecoratableMangaScraper {
 
     public override async FetchChapters(manga: Manga): Promise<Chapter[]> {
         const chapters = await this.FetchAPI<APIChapters>(`./comics/${manga.Identifier}/chapters?skipAgeRestriction=true`);
-        return chapters
-            .filter(({ id, isAccessible, isFree, isUserRented, isUserUnlocked }) => {
-                const available = isAccessible && (isFree || isUserRented || isUserUnlocked);
-                manga.ChapterAccess.set(`${id}`, available ? 'viewable' : isAccessible ? 'paid' : 'restricted');
-                return available;
-            })
-            .map(({ id, title }) => new Chapter(this, manga, `${id}`, title))
-            .reverse();
+        return chapters.map(entry => {
+            const { id, title, isAccessible, isFree, isUserRented, isUserUnlocked } = entry;
+            const available = isAccessible && (isFree || isUserRented || isUserUnlocked);
+            return new Chapter(this, manga, `${id}`, title).WithMetadata(entry, available ? 'viewable' : isAccessible ? 'paid' : 'restricted');
+        }).reverse();
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page[]> {

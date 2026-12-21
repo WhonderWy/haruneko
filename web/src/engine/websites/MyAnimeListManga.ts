@@ -48,16 +48,18 @@ export default class extends DecoratableMangaScraper {
     public override async FetchChapters(manga: Manga): Promise<Chapter[]> {
         const [button] = await FetchCSS<HTMLDivElement>(new Request(new URL(manga.Identifier, this.URI)), 'div.v-manga-store-purchase-bulk-button');
         const chaptersData = <ChaptersJSON>JSON.parse(button.dataset.items);
-        return chaptersData.filter(({ is_free: free, is_possessed: owned, is_previewable: preview }) => preview || free || owned)
-            .map(({ is_free: free, is_possessed: owned, numbering_text: name, preview_url: previewUrl, viewer_url: viewerUrl }) => {
-                const isPossessed = owned ?? false;
-                const isFull = free || isPossessed;
-                const title = [name.trim(), isFull ? '' : '[Preview]'].joinTitleSegments();
-                return new Chapter(this, manga, new URL(isFull ? viewerUrl : previewUrl, this.URI).pathname, title);
-            });
+        return chaptersData.map(entry => {
+            const full = entry.is_free || entry.is_possessed;
+            const preview = !full && entry.is_previewable;
+            const url = preview ? entry.preview_url : entry.viewer_url;
+            const title = [entry.numbering_text.trim(), preview ? '[Preview]' : ''].joinTitleSegments();
+            return new Chapter(this, manga, url ? new URL(url, this.URI).pathname : `unlisted:${title}`, title)
+                .WithMetadata(entry, !url ? 'restricted' : full || preview ? 'viewable' : 'paid');
+        });
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page<PageMode>[]> {
+        if (chapter.Identifier.startsWith('unlisted:')) throw new Exception(R.Plugin_Common_Chapter_UnavailableError);
         // Filter Publus for now
         if (/novel_viewer/.test(chapter.Identifier)) {
             throw new NotImplementedError('Novels are not supported.');

@@ -64,19 +64,17 @@ export class VTheme extends DecoratableMangaScraper {
     public override async FetchChapters(manga: Manga): Promise<Chapter[]> {
         type This = typeof this;
         return Array.fromAsync(async function* (this: This) {
-            for (let page = 0, run = true; run; page++) {
-                const { post: { chapters: chaptersData } } = await this.FetchAPI<APIChapters>(`./chapters?postId=${manga.Identifier}&take=100&skip=${page * 100}`);
-                const chapters = chaptersData
-                    .filter(({ isLocked, chapterPurchased, slug, mangaPost }) => {
-                        const available = !isLocked || chapterPurchased;
-                        manga.ChapterAccess.set(`/series/${mangaPost.slug}/${slug}`, available ? 'viewable' : 'paid');
-                        return available;
-                    })
-                    .map(({ number, title, slug: chapterSlug, mangaPost: { slug: mangaSlug } }) => {
-                        title = 'Chapter ' + number + (title ? ` - ${title}` : '');
-                        return new Chapter(this, manga, `/series/${mangaSlug}/${chapterSlug}`, title);
-                    });
-                chapters.length > 0 ? yield* chapters : run = false;
+            const nextPage = Common.chapterPageGuard();
+            for (let offset = 0; ;) {
+                const { post: { chapters: chaptersData } } = await FetchJSON<APIChapters>(new Request(new URL(`./chapters?postId=${manga.Identifier}&take=999&skip=${offset}`, this.apiURL)));
+                if (!nextPage(chaptersData.map(entry => entry.slug))) break;
+                offset += chaptersData.length;
+                for (const entry of chaptersData) {
+                    const { number, title, slug, mangaPost, isLocked, chapterPurchased } = entry;
+                    const name = 'Chapter ' + number + (title ? ` - ${title}` : '');
+                    yield new Chapter(this, manga, `/series/${mangaPost.slug}/${slug}`, name)
+                        .WithMetadata(entry, !isLocked || chapterPurchased ? 'viewable' : 'paid');
+                }
             }
         }.call(this));
     }

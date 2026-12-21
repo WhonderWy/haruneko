@@ -1,5 +1,6 @@
 import type { Chapter, ChapterAccess } from './providers/MangaPlugin';
 import type { DownloadPolicy, classify } from './DownloadPolicy';
+import type { ChapterRow } from './ChapterIndicators';
 
 type Reason = ReturnType<typeof classify>;
 export type Failure = {
@@ -7,6 +8,7 @@ export type Failure = {
     reason: Reason; revision?: string; reviewed?: string; access?: ChapterAccess;
     consecutive404: number; incident?: number; hold?: 'Unavailable' | 'Needs review';
     retry?: boolean; exhausted?: boolean;
+    row?: ChapterRow; explicit?: boolean;
 };
 
 export function isRestricted(access: ChapterAccess) {
@@ -23,6 +25,7 @@ export function failureRecord(chapter: Chapter, reason: Reason, policy: Download
     return {
         site: plugin.Identifier, series: chapter.Parent.Identifier, title: chapter.Parent.Title,
         id: chapter.Identifier, chapter: chapter.Title, reason, consecutive404, access,
+        row: chapter.Row, explicit: chapter.Parent.ChapterAccess.has(chapter.Identifier),
         revision: plugin.ParserRevision, reviewed: plugin.ParserRevision,
         exhausted,
         hold: unavailable ? 'Unavailable' : reason === 'parser' || access === 'unknown' || exhausted ? 'Needs review' : undefined,
@@ -60,11 +63,16 @@ export type Assessment = {
     revision?: string; total: number; remaining: number; failures: Record<string, number>; excluded: number;
 };
 
-export function assess(entries: readonly Chapter[], selected: Set<string>): Assessment | undefined {
-    if (!entries.length || entries.some(ch => ch.Access === 'unknown')) return;
-    const expected = new Set(entries.filter(ch => ch.Access === 'viewable').map(ch => ch.Identifier));
+export function assess(entries: readonly Chapter[], selected: Set<string>, excluded = (ch: Chapter) => isRestricted(ch.Access)): Assessment | undefined {
+    if (!entries.length) return;
+    const expected = new Set<string>();
+    const restricted = new Set<string>();
+    for (const chapter of entries) {
+        if (excluded(chapter)) restricted.add(chapter.Identifier);
+        else if (chapter.Access === 'viewable') expected.add(chapter.Identifier);
+        else return;
+    }
     if (!expected.size || selected.size !== expected.size || [...expected].some(id => !selected.has(id))) return;
-    const restricted = new Set(entries.filter(ch => isRestricted(ch.Access)).map(ch => ch.Identifier));
     for (const [id, access] of entries[0].Parent.ChapterAccess) {
         if (access === 'unknown') return;
         if (isRestricted(access)) restricted.add(id);

@@ -37,7 +37,7 @@ export default class extends DecoratableMangaScraper {
         const chapters = await FetchCSS<HTMLAnchorElement>(new Request(new URL(manga.Identifier, this.URI)), 'li.manga-detail__list-item a.manga-detail__list-link');
         return chapters.map(chapter => {
             const title = chapter.querySelector<HTMLParagraphElement>('p.manga-detail__list-title').textContent.trim();
-            return new Chapter(this, manga, chapter.pathname, title.replace(mangaTitle, '').trim());
+            return new Chapter(this, manga, chapter.pathname, title.replace(mangaTitle, '').trim()).WithRow(chapter);
         }).reverse();
     }
 

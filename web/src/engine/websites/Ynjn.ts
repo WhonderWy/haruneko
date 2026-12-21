@@ -57,7 +57,7 @@ export default class extends DecoratableMangaScraper {
 
     public override async FetchChapters(manga: Manga): Promise<Chapter[]> {
         const json = await FetchJSON<APIResult<APIChapters>>(new Request(new URL(`title/${manga.Identifier}/episode?is_get_all=true`, this.apiURL)));
-        return json.is_success ? json.data.episodes.map(({ id, name }) => new Chapter(this, manga, `${id}`, name)).reverse() : [];
+        return json.is_success ? json.data.episodes.map(entry => new Chapter(this, manga, `${entry.id}`, entry.name).WithMetadata(entry)).reverse() : [];
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page[]> {

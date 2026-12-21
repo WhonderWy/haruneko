@@ -26,6 +26,13 @@ describe('Localization', () => {
         const codes = Object.keys(LocaleID) as LocaleID[];
         const locales = codes.map(code => GetLocale(code));
 
+        it('provides cooldown labels through the locale fallback', () => {
+            for (const locale of locales) {
+                expect(locale.Settings_Global_RetryCooldownDays()).not.toBe('Settings_Global_RetryCooldownDays');
+                expect(locale.Settings_Global_RetryCooldownDaysInfo()).not.toBe('Settings_Global_RetryCooldownDaysInfo');
+            }
+        });
+
         it('Should contain expected langauge codes', async () => {
             const expected = [
                 LocaleID.Locale_arSA,

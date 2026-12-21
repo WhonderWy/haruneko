@@ -72,7 +72,8 @@ export default class extends DecoratableMangaScraper {
                 'Content-type': 'application/json'
             }
         }));
-        return episodes.map(({ episodeId, displayVolume, volume, mask }) => new Chapter(this, manga, JSON.stringify({ episodeId, mask }), displayVolume ?? `${volume}`)).reverse();
+        return episodes.map(entry => new Chapter(this, manga, JSON.stringify({ episodeId: entry.episodeId, mask: entry.mask }),
+            entry.displayVolume ?? `${entry.volume}`).WithMetadata(entry)).reverse();
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page<PageParam>[]> {

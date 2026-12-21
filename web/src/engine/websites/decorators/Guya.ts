@@ -91,8 +91,8 @@ export function MangasSinglePageAJAX() {
 
 async function FetchChapterSinglePageAJAX(this: MangaScraper, manga: Manga): Promise<Chapter[]> {
     const data = await FetchJSON<APIChapters>(new Request(new URL('/api/series/' + manga.Identifier, this.URI)));
-    return Object.entries(data.chapters).sort(([num1], [num2]) => parseFloat(num2) - parseFloat(num1)).map(([number, { title }]) => {
-        return new Chapter(this, manga, number, `Chapter ${ number }${ title.length > 0 ? ' - ' + title : '' }`);
+    return Object.entries(data.chapters).sort(([num1], [num2]) => parseFloat(num2) - parseFloat(num1)).map(([number, entry]) => {
+        return new Chapter(this, manga, number, `Chapter ${ number }${ entry.title.length > 0 ? ' - ' + entry.title : '' }`).WithMetadata(entry);
     });
 }
 /**

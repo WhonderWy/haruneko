@@ -76,7 +76,7 @@ export default class extends DecoratableMangaScraper {
         const chapters = await Array.fromAsync(async function* (this: This) {
             for (let page = 1, run = true; run; page++) {
                 const { items } = await FetchJSON<APIChapters>(new Request(new URL(`./episodes?series_code=${manga.Identifier}&page=${page}&limit=200`, this.apiURL)));
-                const chapters = items.map(({ code, name }) => new Chapter(this, manga, JSON.stringify({ code, type: 'episode' }), name.replace(manga.Title, '').trim() || name));
+                const chapters = items.map(entry => new Chapter(this, manga, JSON.stringify({ code: entry.code, type: 'episode' }), entry.name.replace(manga.Title, '').trim() || entry.name).WithMetadata(entry));
                 chapters.length > 0 ? yield* chapters : run = false;
             }
         }.call(this));
@@ -84,7 +84,7 @@ export default class extends DecoratableMangaScraper {
         const volumes = await Array.fromAsync(async function* (this: This) {
             for (let page = 1, run = true; run; page++) {
                 const { items } = await FetchJSON<APIChapters>(new Request(new URL(`./volumes?series_code=${manga.Identifier}&page=${page}&limit=200`, this.apiURL)));
-                const volumes = items.map(({ code, name }) => new Chapter(this, manga, JSON.stringify({ code, type: 'volume' }), name.replace(manga.Title, '').trim() || name));
+                const volumes = items.map(entry => new Chapter(this, manga, JSON.stringify({ code: entry.code, type: 'volume' }), entry.name.replace(manga.Title, '').trim() || entry.name).WithMetadata(entry));
                 volumes.length > 0 ? yield* volumes : run = false;
             }
         }.call(this));

@@ -88,7 +88,7 @@ export default class extends DecoratableMangaScraper {
     }
 
     private GetChapters(manga: Manga, result: APIChapter[]): Chapter[] {
-        return result.map(({ id, title, subtitle }) => new Chapter(this, manga, id, [title, subtitle].join(' ').trim()));
+        return result.map(entry => new Chapter(this, manga, entry.id, [entry.title, entry.subtitle].join(' ').trim()).WithMetadata(entry));
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page[]> {

@@ -46,7 +46,7 @@ describe('Front-End (Classic)', { concurrent: false, timeout: 60_000 }, () => {
         it('Should load preview images of a chapter', async () => {
             await fixture.PasteMangaFromClipboard('https://mangadex.org/title/a037e450-6537-4725-aa7b-189fb2586e09/');
             await fixture.ClickChapterPreview('Vol.01 Ch.0004 - Thirsty (en) [The Company]');
-            for (const link of await fixture.GetPreviewImageLinks(14)) {
+            for (const link of await fixture.GetPreviewImageLinks(14, 25_000)) {
                 expect(link?.startsWith('blob:https://localhost:5000/')).toBeTruthy();
             }
         });

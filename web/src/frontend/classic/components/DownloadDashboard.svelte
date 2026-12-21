@@ -6,7 +6,9 @@
     import { InteractiveFileContentProvider } from '../../../engine/InteractiveFileContentProvider';
     import { CreateRemoteProcedureCallContract } from '../../../engine/platform/RemoteProcedureCallContract';
     import { Status } from '../../../engine/DownloadTask';
+    import { accessLabels } from '../../../engine/ChapterIndicators';
     import DownloadAll from './DownloadAll.svelte';
+    import IndicatorInspector from './IndicatorInspector.svelte';
     import SettingsModal from './settings/SettingsModal.svelte';
 
     const manager = HakuNeko.DownloadManager;
@@ -182,12 +184,16 @@
             </select>
             <ul>
                 {#each skipped.slice(0, skipLimit) as row}
-                    <li>{row.site} · {row.series} {row.chapter || ''} · {row.reason}</li>
+                    <li>{row.site} · {row.series} {row.chapter || ''} · {row.reason}
+                        {#if row.indicator} · <strong>{row.indicator}</strong>{/if}
+                        {#if row.text}<p>{row.text}</p>{/if}
+                    </li>
                 {/each}
             </ul>
             {#if skipped.length > skipLimit}<button onclick={() => skipLimit += 50}>Show more skipped items</button>{/if}
         </details>
     {/if}
+    <IndicatorInspector {bookmarks} />
     <details>
         <summary>Chapter failures · {snapshot.failures.length} shown</summary>
         <div class="fields">
@@ -203,13 +209,18 @@
         <ul>
             {#each snapshot.failures.slice(0, failureLimit) as entry (entry.key)}
                 {@const row = entry.failure}
+                {@const match = manager.FailureIndicator(row)}
                 <li class="failure">
                     <div>
                         <strong>{row.title} · {row.chapter}</strong>
-                        <p>{row.site} · {row.reason} · {entry.attemptCount} qualifying failures</p>
+                        <p>{row.site} · {row.reason} · {entry.attemptCount} qualifying failures
+                            {#if row.access && !match} · <span lang="ja">{accessLabels[row.access]}</span>{/if}
+                        </p>
+                        {#if row.row}<p>{[row.row.text, ...row.row.labels.filter(label => !row.row.text.includes(label))].join(' · ')}</p>{/if}
+                        {#if match}<p>Batch skip: {match.label} · {match.access}</p>{/if}
                         {#if row.hold}
                             <p>{row.hold} · {row.access !== 'viewable' ? `Access: ${row.access}` : row.reason === 'parser' ? 'Waiting for parser update' : 'Manual retry or parser review'}</p>
-                        {:else}
+                        {:else if !match}
                             <p>{row.retry ? 'Ready after parser review' : `Retry eligible ${format(entry.nextAttempt)}`}</p>
                         {/if}
                     </div>
@@ -339,7 +350,7 @@
         {/if}
         <div class="actions">
             <button disabled={snapshot.busy || !snapshot.repair} onclick={() => act(async () => {
-                const result = await manager.EnqueueWithOptions(library.repairs, { manualOverride: true });
+                const result = await manager.EnqueueWithOptions(library.repairs);
                 return result;
             }, 'Repair queue updated')}>Repair missing or incomplete ({snapshot.repair})</button>
             <button disabled={snapshot.busy || !snapshot.expired} onclick={() => {

@@ -95,7 +95,7 @@ export function MangasSinglePageAJAX() {
 
 async function FetchChapterSinglePageAJAX(this: MangaScraper, manga: Manga): Promise<Chapter[]> {
     const { comic: { chapters } } = await FetchJSON<APISingleManga>(new Request(new URL(`/api/comics/${manga.Identifier}`, this.URI)));
-    return chapters.map(chapter => new Chapter(this, manga, chapter.url, chapter.full_title));
+    return chapters.map(chapter => new Chapter(this, manga, chapter.url, chapter.full_title).WithMetadata(chapter));
 }
 
 /**

@@ -199,7 +199,7 @@ export class KodanshaBase extends DecoratableMangaScraper {
             const { episode_list } = await this.drm.FetchAPI<APIChapters>(`./episode/list`, {
                 episode_id_list: episode_id_list.splice(0, 50).join(','),
             }, { method: 'POST' });
-            chapters.push(...episode_list.map(({ episode_id: id, episode_name: name }) => new Chapter(this, manga, `${id}`, name.trim())));
+            chapters.push(...episode_list.map(entry => new Chapter(this, manga, `${entry.episode_id}`, entry.episode_name.trim()).WithMetadata(entry)));
         };
         return chapters.reverse();
     }
