@@ -1,4 +1,4 @@
-import { CreateAppWindow } from './engine/platform/AppWindow';
+import { CreateAppWindow, type IAppWindow } from './engine/platform/AppWindow';
 import { FeatureFlags } from './engine/FeatureFlags';
 import type { HakuNeko } from './engine/HakuNeko';
 import './engine/ArrayExtensions';
@@ -32,7 +32,7 @@ function ShowErrorNotice(root: HTMLElement, error?: Error) {
     heading.textContent = error?.message;
 
     const stacktrace = document.createElement('pre');
-    stacktrace.textContent = error?.stack.replace(/\?t=[\d:]+/g, '')?.trim() ?? '';
+    stacktrace.textContent = error?.stack?.replace(/\?t=[\d:]+/g, '').trim() ?? '';
     stacktrace.setAttribute('style', 'padding: 0.5em; white-space: pre-wrap; color: red; background-color: white; border: 1px solid darkgrey;');
 
     const container = document.createElement('div');
@@ -47,12 +47,15 @@ function ShowErrorNotice(root: HTMLElement, error?: Error) {
 }
 
 (async function() {
+    let appWindow: IAppWindow;
+    let showSplash = false;
     try {
-        const appWindow = CreateAppWindow(window.location.origin + splashPath);
-        if(FeatureFlags.ShowSplashScreen) {
-            appWindow.ShowSplash();
+        appWindow = CreateAppWindow(window.location.origin + splashPath);
+        showSplash = FeatureFlags.ShowSplashScreen;
+        if(showSplash) {
+            await appWindow.ShowSplash();
         } else {
-            appWindow.HideSplash();
+            await appWindow.HideSplash();
         }
 
         // Use dynamic instead of static import for these large modules to improve start-up performance
@@ -67,15 +70,16 @@ function ShowErrorNotice(root: HTMLElement, error?: Error) {
 
         const frontend = new FrontendController(document.querySelector(appHook), window.HakuNeko.SettingsManager.OpenScope(), appWindow);
 
-        if(FeatureFlags.ShowSplashScreen) {
+        if(showSplash) {
             await Promise.race([
                 new Promise<void>(resolve => frontend.CurrentFrontendInfo.Subscribe(() => resolve())),
                 new Promise<void>(resolve => setTimeout(resolve, 7500)),
             ]);
-            appWindow.HideSplash();
         }
     } catch(error) {
         console.error(error);
-        ShowErrorNotice(document.querySelector(noticeHook), error);
+        ShowErrorNotice(document.querySelector(noticeHook), error instanceof Error ? error : new Error(String(error)));
+    } finally {
+        if(showSplash) await appWindow.HideSplash();
     }
 })();
