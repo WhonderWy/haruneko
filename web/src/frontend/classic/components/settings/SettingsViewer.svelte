@@ -24,7 +24,7 @@
 
 </script>
 <form >
-    {#each settings as setting (setting.ID)}
+    {#each settings.filter(item => !(item instanceof DirectoryPath)) as setting (setting.ID)}
         {#if setting instanceof Choice}
             <InputChoice {setting} />
         {:else if setting instanceof Check}
@@ -37,8 +37,6 @@
             <InputNumeric {setting} />
         {:else if setting instanceof Directory}
             <InputDirectory {setting} />
-        {:else if setting instanceof DirectoryPath}
-            <InputText {setting} />
         {:else}
             <p>Unknown setting type: {setting.constructor.name}</p>
         {/if}

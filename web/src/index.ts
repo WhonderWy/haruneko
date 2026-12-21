@@ -50,6 +50,13 @@ function ShowErrorNotice(root: HTMLElement, error?: Error) {
     let appWindow: IAppWindow;
     let showSplash = false;
     try {
+        // Electron can start the first document without the local filesystem
+        // APIs. Retry once before starting the queue or opening the splash.
+        if (globalThis.ipcRenderer && !window.showDirectoryPicker && !sessionStorage.getItem('picker-reload')) {
+            sessionStorage.setItem('picker-reload', '1');
+            window.location.reload();
+            return;
+        }
         appWindow = CreateAppWindow(window.location.origin + splashPath);
         showSplash = FeatureFlags.ShowSplashScreen;
         if(showSplash) {

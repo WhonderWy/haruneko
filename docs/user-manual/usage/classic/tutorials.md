@@ -2,10 +2,12 @@
 
 ## Download every bookmarked series
 
-Choose a download folder in Settings, then click **Download ALL series** in Bookmarks or Downloads.
+Choose **Settings → General → Media Directory**, then click **Download ALL series** in Bookmarks or Downloads.
 This checks every bookmark, including series hidden by a filter and chapters marked as viewed.
 It queues missing chapters oldest first within each series. Existing downloads, queued chapters,
 cooldowns, suspended sources and suspended series are skipped. **Stop scan** leaves queued jobs in place.
+Expand **Last Download ALL** in Downloads to see separate series and chapter totals.
+Choose a skip or failure reason to see the affected entries.
 
 Open **Downloads** at the bottom of the window to pause the queue, retry failures or move a chapter
 to the front. Pausing keeps finished pages. Removing a job discards its temporary pages.
@@ -17,8 +19,11 @@ can bypass a cooldown or batch suspension; rate limits and pause controls still 
 
 Under **Downloads → Schedule and limits**, enable automatic checks. Leave automatic downloading
 off to check without saving chapters. Automatic downloads consider only unviewed chapters.
-The app must be running. It checks which series are due at startup and every hour during the
-configured local-time window. Equal start and end hours allow all day; a window can cross midnight.
+The app checks for overdue series at startup, on resume or reconnect, and hourly while online
+within the configured local-time window. Equal start and end hours allow all day; a window can cross midnight.
+On desktops with a system tray, start the app with `HARUNEKO_TRAY=1` to keep it running when
+you close the window. Use **Show HaruNeko** or **Quit** in the tray menu. A fully exited app
+needs an external scheduler to start it again.
 
 In **Series, sources and library**, choose a bookmark to set its interval:
 
@@ -29,15 +34,48 @@ In **Series, sources and library**, choose a bookmark to set its interval:
 - **Custom** uses your chosen number of days. **Completed** allows manual checks only.
   **Suspended** excludes the series from batch scans.
 
+The series panel shows its next check or the reason checks are on hold. After a failed chapter-list
+check, automatic checks wait 1 hour, 6 hours, 1 day, 3 days, then 7 days between attempts.
+A successful refresh resets this delay. **Check for updates** can check sooner, subject to website limits.
+
+## Review failures and retry downloads
+
+Expand **Chapter failures** to see the reason, qualifying failure count and next retry time or
+condition. Filter by **Unavailable** or **Needs review**, or use **Retry** for an individual chapter.
+The defaults under **Schedule and limits** work as follows:
+
+- Chapter retries wait 7, 14, then 28 days. Five qualifying failed attempts put the chapter
+  in **Needs review**. Three consecutive HTTP 404 attempts mark it **Unavailable**.
+  Individual page retries, local storage problems and rate limits do not count toward these limits.
+- A parser failure waits for review. When the website parser or a shared parsing component
+  changes, the next eligible check refreshes chapter access. A viewable chapter affected by the
+  parser change gets one paced retry when downloading is enabled. Restricted chapters stay on
+  hold until access changes. Uncertain access stays in **Needs review**.
+- If every viewable chapter in a complete series fails, HaruNeko immediately suspends batch work
+  for the website and logs the incident. Restricted chapters are excluded. A partial selection,
+  unknown access, cancellation or a local error cannot establish that the entire series is broken.
+- Otherwise, three qualifying website failures across at least two series trigger suspension.
+  Chapter-list and media failures are tracked separately. After 24 hours one eligible operation
+  tests the affected channel. A failed test can suspend it again. Queued work is preserved.
+
 Under **Website health and limits**, choose a website to pause all its tasks, suspend batch
 downloads, change chapter concurrency, set a retry cooldown or fetch one page at a time.
-List failures and media failures have separate counters. After the recovery interval, the next
-eligible check or download tests the website. Manual suspensions remain until you reactivate it.
+Expand **Website suspension log** for incident details. Manual suspensions remain until you
+reactivate the website. After a successful test, **Retry recovered websites** in **Chapter failures**
+retries eligible chapters from that outage while preserving other cooldowns and holds.
 
 Bandwidth limits pace completed pages across downloads, so short bursts are possible.
-If the runtime cannot determine the native path, enter the absolute path of the same folder
-in **Desktop path** for disk space checks, folder opening and post-download commands.
-Without this path the free-space check uses browser storage quota.
+
+## Media Directory and desktop actions
+
+Downloads and scans use the folder selected in Settings. **Folder settings** in Downloads
+opens the same picker. Changing it leaves existing files in place. If asked, grant read and
+write access again. HaruNeko verifies the desktop path with a temporary, randomly named file
+that it removes after the check. If automatic discovery fails, expand **Advanced: verify desktop path**
+and enter the absolute path of the selected folder. A different folder will fail verification.
+Without a verified path, opening the folder and running a post command are unavailable, and
+the free-space check shows browser quota instead of disk space.
+
 To run a trusted local program after a download, set the `HARUNEKO_POST_DOWNLOAD` environment
 variable before starting the app and enter the same absolute executable path in **Post Command**.
 The program receives the output path as its sole argument. Shell expressions are unsupported.

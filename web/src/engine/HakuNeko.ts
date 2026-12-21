@@ -20,6 +20,7 @@ import { CreateRemoteProcedureCallManager } from './platform/RemoteProcedureCall
 import { CreateRemoteProcedureCallContract } from './platform/RemoteProcedureCallContract';
 import type { IFrontendInfo } from '../frontend/IFrontend';
 import { Observable } from './Observable';
+import { MediaFolder } from './MediaFolder';
 
 export class HakuNeko {
 
@@ -37,6 +38,7 @@ export class HakuNeko {
     readonly #pastedClipboardURL = new Observable<URL>(null);
     public readonly ProxyManager: ProxyManager;
     public readonly LibraryBackup: LibraryBackup;
+    public MediaFolder: MediaFolder;
 
     constructor() {
         this.#storageController = CreateStorageController();
@@ -65,16 +67,22 @@ export class HakuNeko {
         const desktop = CreateRemoteProcedureCallContract();
         await this.BookmarkPlugin.Ready;
         const scope = this.SettingsManager.OpenScope();
-        const root = () => scope.Get<DirectoryPath>(GlobalKey.MediaDirectoryPath).Value;
+        this.MediaFolder = new MediaFolder(this.DownloadDirectoryScanner.Directory, scope.Get<DirectoryPath>(GlobalKey.MediaDirectoryPath), desktop);
+        await this.MediaFolder.Verify();
         this.#downloadManager.CheckSpace = async () => {
-            if (root()) return desktop.Output(root(), '', []);
+            const root = await this.MediaFolder.Resolve();
+            if (root) return desktop.Output(root, '', []);
             const { quota, usage } = await navigator.storage.estimate();
             return quota - usage;
         };
         this.#downloadManager.AfterDownload = async chapter => {
             const path = chapter.OutputPath;
             const command = scope.Get<Text>(GlobalKey.PostCommand).Value;
-            if (command) await desktop.Output(root(), command, path.split('/'));
+            if (command) {
+                const root = await this.MediaFolder.Resolve();
+                if (!root || chapter.OutputRoot !== this.MediaFolder.Directory.Value) throw new Error('Verify the media folder in Settings before running a post command.');
+                await desktop.Output(root, command, path.split('/'));
+            }
             return path;
         };
         await this.#downloadManager.Restore(this.PluginController);

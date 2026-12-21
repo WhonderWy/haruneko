@@ -55,6 +55,7 @@ export class IPC {
     Handle(channel: Channels.RemoteProcedureCallManager.Stop, callback: () => Promise<void>): void;
     Handle(channel: Channels.RemoteProcedureCallContract.OpenPath, callback: (path: string, ...segments: string[]) => Promise<void>): void;
     Handle(channel: Channels.RemoteProcedureCallContract.Output, callback: (root: string, command: string, segments: string[]) => Promise<number>): void;
+    Handle(channel: Channels.RemoteProcedureCallContract.VerifyFolder, callback: (root: string, marker: string) => Promise<string>): void;
     Handle(channel: Channels.RemoteProcedureCallManager.Restart, callback: (port: number, secret: string) => Promise<void>): void;
 
     /**
@@ -63,7 +64,8 @@ export class IPC {
      */
     public Handle<TParameters extends JSONArray, TReturn extends JSONElement>(channel: string, callback: (...parameters: TParameters) => TReturn | PromiseLike<TReturn>): void {
         ipcMain.handle(channel, (event, ...args: TParameters) => {
-            if (channel === Channels.RemoteProcedureCallContract.Output || channel === Channels.RemoteProcedureCallContract.OpenPath) {
+            if (channel === Channels.RemoteProcedureCallContract.Output || channel === Channels.RemoteProcedureCallContract.OpenPath
+                || channel === Channels.RemoteProcedureCallContract.VerifyFolder) {
                 if (event.sender !== this.webContents || event.senderFrame !== this.webContents.mainFrame) {
                     throw new Error('Download actions require the main application window');
                 }

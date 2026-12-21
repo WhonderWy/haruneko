@@ -26,6 +26,10 @@ export default class RemoteProcedureCallContract implements IRemoteProcedureCall
         return this.ipc.Invoke(Channels.RemoteProcedureCallContract.Output, root, command, segments);
     }
 
+    public VerifyFolder(root: string, marker: string) {
+        return this.ipc.Invoke(Channels.RemoteProcedureCallContract.VerifyFolder, root, marker);
+    }
+
     public async DownloadAllSmart(): Promise<void> {
         try {
             const hakuNeko = globalThis.HakuNeko;

@@ -12,6 +12,7 @@ try {
 } catch { /* IGNORE */ }
 
 await purge(dirBuild);
+await fs.copyFile('../res/darwin/app.iconset/icon_32x32.png', path.join(dirBuild, 'tray.png'));
 
 const manifest = {
     name: pkgConfig.name,

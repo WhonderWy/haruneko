@@ -22,6 +22,13 @@ class TestFixture {
 }
 
 describe('FetchProvider', () => {
+    it('preserves the HTTP status before trying to parse error pages', async () => {
+        const provider = new TestFixture().CreateTestee();
+        vi.spyOn(provider, 'Fetch').mockResolvedValue(new Response('Missing', { status: 404 }));
+        await expect(provider.FetchHTML(null)).rejects.toMatchObject({ status: 404 });
+        await expect(provider.FetchJSON(null)).rejects.toMatchObject({ status: 404 });
+    });
+
     describe('ConfigureProxy', () => {
         it('sends a typed route over IPC', async () => {
             const fixture = new TestFixture();

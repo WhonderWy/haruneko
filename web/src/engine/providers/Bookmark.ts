@@ -1,4 +1,5 @@
 import { type MediaChild, MediaContainer } from './MediaPlugin';
+import { Manga } from './MangaPlugin';
 import type { MediaInfoTracker } from '../trackers/IMediaInfoTracker';
 import icon from '../../img/warning.webp';
 import { Exception, NotImplementedError } from '../Error';
@@ -92,6 +93,10 @@ export class Bookmark extends MediaContainer<MediaChild> {
      */
     public override get Entries() {
         return this.Origin.Entries;
+    }
+
+    public get ChapterAccess() {
+        return this.Origin instanceof Manga ? this.Origin.ChapterAccess : undefined;
     }
 
     public get Tracker(): MediaInfoTracker {

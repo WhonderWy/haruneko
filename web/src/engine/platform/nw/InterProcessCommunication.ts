@@ -67,6 +67,7 @@ export class IPC {
     Invoke(channel: Channels.RemoteProcedureCallManager.Stop): Promise<undefined>;
     Invoke(channel: Channels.RemoteProcedureCallContract.OpenPath, path: string, ...segments: string[]): Promise<boolean>;
     Invoke(channel: Channels.RemoteProcedureCallContract.Output, root: string, command: string, segments: string[]): Promise<number>;
+    Invoke(channel: Channels.RemoteProcedureCallContract.VerifyFolder, root: string, marker: string): Promise<string>;
     Invoke(channel: Channels.RemoteProcedureCallManager.Restart, port: number, secret: string): Promise<undefined>;
 
     /**

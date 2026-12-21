@@ -1,5 +1,6 @@
 import type { StorageController } from './StorageController';
 import { Store } from './StorageController';
+import type { Failure } from './DownloadRecovery';
 
 export interface DownloadScheduleEntry {
     key: string;
@@ -8,6 +9,7 @@ export interface DownloadScheduleEntry {
     attemptCount: number;
     status: 'pending' | 'downloading' | 'downloaded' | 'failed' | 'skipped';
     manualOverride: boolean;
+    failure?: Failure;
 }
 
 export class DownloadScheduler {
@@ -81,6 +83,7 @@ export class DownloadScheduler {
         if (manualOverride) {
             return true;
         }
+        if (entry.failure?.hold) return false;
 
         // Check if next attempt time has passed
         return Date.now() >= entry.nextAttempt;
@@ -122,6 +125,7 @@ export class DownloadScheduler {
 
         if (this.schedule[key]) {
             this.schedule[key].status = 'downloaded';
+            delete this.schedule[key].failure;
             this.schedule[key].attemptCount = 0;
             this.schedule[key].lastAttempted = now;
         } else {
@@ -143,7 +147,7 @@ export class DownloadScheduler {
     /**
      * Mark a download as failed with exponential backoff.
      */
-    public MarkFailed(key: string, cooldownDays = 7): void {
+    public MarkFailed(key: string, cooldownDays = 7, failure?: Failure): void {
         const now = Date.now();
         const entry = this.schedule[key];
 
@@ -164,7 +168,20 @@ export class DownloadScheduler {
             };
         }
 
+        this.schedule[key].failure = failure;
         this.SaveSchedule(key);
+    }
+
+    public SaveReview(key: string) {
+        return this.SaveSchedule(key);
+    }
+
+    public Hold(key: string, failure: Failure) {
+        this.schedule[key] = {
+            key, failure, lastAttempted: Date.now(), nextAttempt: 0, status: 'failed',
+            manualOverride: false, attemptCount: this.schedule[key]?.attemptCount ?? 0
+        };
+        void this.SaveSchedule(key);
     }
 
     /**

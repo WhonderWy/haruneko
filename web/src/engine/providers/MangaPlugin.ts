@@ -8,7 +8,7 @@ import { NotImplementedError } from '../Error';
 import { CreateChapterExportRegistry } from '../exporters/MangaExporterRegistry';
 import { Observable } from '../Observable';
 import { chapterNumber, seriesKey } from '../DownloadPolicy';
-import type { Tag } from '../Tags';
+import { Tags, type Tag } from '../Tags';
 
 const settingsKeyPrefix = 'plugin.';
 
@@ -87,6 +87,7 @@ export class DecoratableMangaScraper extends MangaScraper {
 
 export class MangaPlugin extends MediaContainer<Manga> {
 
+    public ParserRevision?: string;
     private readonly _settings: ISettings;
 
     public constructor(private readonly storageController: StorageController, private readonly settingsManager: SettingsManager, private readonly scraper: MangaScraper) {
@@ -142,6 +143,9 @@ export class MangaPlugin extends MediaContainer<Manga> {
 }
 
 export class Manga extends MediaContainer<Chapter> {
+    declare readonly Parent: MangaPlugin;
+    // Preserve access evidence for chapters omitted from the reader's list.
+    public readonly ChapterAccess = new Map<string, ChapterAccess>();
 
     constructor(private readonly scraper: MangaScraper, parent: MangaPlugin, identifier: string, title: string, ...tags: Tag[]) {
         super(identifier, title, parent);
@@ -157,18 +161,32 @@ export class Manga extends MediaContainer<Chapter> {
     }
 
     protected PerformUpdate(): Promise<Chapter[]> {
+        this.ChapterAccess.clear();
         return this.scraper.FetchChapters(this);
     }
 }
 
+export type ChapterAccess = 'viewable' | 'unknown' | 'paid' | 'login required' | 'region restricted' | 'unreleased' | 'removed' | 'restricted';
+
 export class Chapter extends StoreableMediaContainer<Page> {
+    declare readonly Parent: Manga;
 
     private readonly isStored = new Observable<boolean, Chapter>(false);
     public OutputPath?: string;
+    public OutputRoot?: FileSystemDirectoryHandle;
 
     constructor(private readonly scraper: MangaScraper, parent: Manga, identifier: string, title: string, ...tags: Tag[]) {
         super(identifier, title, parent);
         this.tags.Value = tags;
+    }
+
+    public get Access(): ChapterAccess {
+        const evidence = this.Parent.ChapterAccess.get(this.Identifier);
+        if (evidence) return evidence;
+        // A public parser's downloadable list is its positive evidence. For
+        // publishers and geo-restricted services require a specific access flag.
+        if (!this.Identifier || this.scraper?.Tags?.some(tag => tag === Tags.Source.Official || tag === Tags.Accessibility.RegionLocked)) return 'unknown';
+        return 'viewable';
     }
 
     protected PerformUpdate(): Promise<Page[]> {
@@ -184,7 +202,7 @@ export class Chapter extends StoreableMediaContainer<Page> {
         const settings = HakuNeko.SettingsManager.OpenScope(Scope);
         const directory = settings.Get<Directory>(Key.MediaDirectory);
         await directory.EnsureAccess();
-        let output = directory.Value;
+        let output = this.OutputRoot = directory.Value;
         const scanner = HakuNeko.DownloadDirectoryScanner;
         const parts = scanner?.Path(this);
         const format = settings.Get<Choice>(Key.MangaExportFormat).Value;

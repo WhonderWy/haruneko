@@ -40,7 +40,7 @@
     import { Key as GlobalKey } from '../../../engine/SettingsGlobal';
     import { MangaExportFormat } from '../../../engine/exporters/MangaExporterRegistry';
     import { SanitizeFileName } from '../../../engine/StorageController';
-    import type { Check, Choice, Directory, DirectoryPath } from '../../../engine/SettingsManager';
+    import type { Check, Choice, Directory } from '../../../engine/SettingsManager';
     import { GlobalSettings } from '../stores/Settings.svelte';
     import { CreateRemoteProcedureCallContract } from '../../../engine/platform/RemoteProcedureCallContract';
     
@@ -90,6 +90,12 @@
     let tasks = $state.raw(HakuNeko.DownloadManager.Queue.Value);
     let downloadTask: DownloadTask = $derived(tasks.find((task) => task.Media.IsSameAs(item)));
     let downloadTaskStatus: Status = $state();
+    let desktopPath = $state(HakuNeko.MediaFolder.Path.Value);
+    onMount(() => {
+        const update = (path: string) => desktopPath = path;
+        HakuNeko.MediaFolder.Path.Subscribe(update);
+        return () => HakuNeko.MediaFolder.Path.Unsubscribe(update);
+    });
 
     $effect(() => {
         const task = downloadTask;
@@ -121,18 +127,7 @@
 
     async function openDownloadDirectory() {
         const settings = HakuNeko.SettingsManager.OpenScope();
-        // Use path string setting as primary source (survives serialization)
-        const pathSetting = settings.Get<DirectoryPath>(GlobalKey.MediaDirectoryPath);
-        let directoryPath = pathSetting.Value;
-        
-        // Fallback: try to get path from handle
-        if(!directoryPath) {
-            const directory = settings.Get<Directory>(GlobalKey.MediaDirectory).Value as FileSystemDirectoryHandle & { path?: string };
-            if(directory?.path) {
-                directoryPath = directory.path;
-            }
-        }
-        
+        const directoryPath = await HakuNeko.MediaFolder.Resolve();
         if(!directoryPath) {
             alert('The download directory path is unavailable in this runtime.');
             return;
@@ -245,7 +240,8 @@
             kind="ghost"
             tooltipPosition="right"
             tooltipAlignment="end"
-            iconDescription="Download complete"
+            disabled={!desktopPath}
+            iconDescription={desktopPath ? 'Download complete' : 'Verify the media folder in Settings to open it'}
             onclick={openDownloadDirectory}
         >
             <FolderOpen fill="var(--cds-support-warning)" />
@@ -272,7 +268,7 @@
         iconDescription="View"
         onclick={(event) => onView(event)}
     />
-    <ClickableTile class="title" onclick={(event) => onView(event)} ondblclick={openDownloadDirectory}>
+    <ClickableTile class="title" onclick={(event) => onView(event)} ondblclick={desktopPath ? openDownloadDirectory : undefined}>
         {#if multilang}
             <span class="multilang">
                 {extractUnicodeFlagFromTags(item.Tags.Value)}

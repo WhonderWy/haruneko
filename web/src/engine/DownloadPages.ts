@@ -5,6 +5,10 @@ import { Priority } from './taskpool/DeferredTask';
 
 type Manifest = { revision: string; files: Record<number, string> };
 
+function localError(error: unknown): never {
+    throw Object.assign(new Error(`Could not store partial pages: ${error}`, { cause: error }), { name: 'DownloadStorageError' });
+}
+
 export async function validateImage(data: Blob) {
     if (!data?.size || /^text\//i.test(data.type)) throw new Error('Invalid image: empty or text response');
     try {
@@ -34,8 +38,8 @@ export class DownloadPages {
         const links = items.map(item => 'Link' in item ? String(item.Link) : null);
         const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(links)));
         const revision = Array.from(new Uint8Array(digest)).join('.');
-        this.manifest = await this.storage.LoadPersistent<Manifest>(Store.Downloads, this.key);
-        if (this.manifest && (links.includes(null) || this.manifest.revision !== revision)) await this.Clear();
+        this.manifest = await this.storage.LoadPersistent<Manifest>(Store.Downloads, this.key).catch(localError);
+        if (this.manifest && (links.includes(null) || this.manifest.revision !== revision)) await this.Clear().catch(localError);
         this.manifest ??= { revision, files: {} };
         this.writing = Promise.resolve();
         const site = this.policy.Site(this.site);
@@ -47,21 +51,23 @@ export class DownloadPages {
                 const index = cursor++;
                 try {
                     const saved = this.manifest.files[index];
-                    if (saved && (await this.storage.LoadTemporary<Blob>(saved))?.size) {
+                    if (saved && (await this.storage.LoadTemporary<Blob>(saved).catch(localError))?.size) {
                         resources.set(index, saved);
                     } else {
                         const data = await this.Page(items[index], signal);
                         signal.throwIfAborted();
-                        const file = await this.storage.SaveTemporary(data);
+                        const file = await this.storage.SaveTemporary(data).catch(localError);
                         this.manifest.files[index] = file;
                         this.writing = this.writing.then(() => this.storage.SavePersistent(this.manifest, Store.Downloads, this.key));
-                        await this.writing;
+                        await this.writing.catch(localError);
                         resources.set(index, file);
                         await this.policy.Throttle(data.size, signal);
                     }
                     progress();
                 } catch (error) {
-                    failure ??= error;
+                    // Local failures or a rate limit take precedence over an
+                    // ordinary page failure from another concurrent worker.
+                    if (!failure || ['disk', 'storage', 'rate limit'].includes(classify(error))) failure = error;
                 }
             }
         };

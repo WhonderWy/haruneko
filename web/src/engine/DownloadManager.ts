@@ -1,8 +1,9 @@
 import { DownloadTask, Status } from './DownloadTask';
 import { DownloadPages } from './DownloadPages';
-import { classify, Day, DownloadPolicy, inWindow } from './DownloadPolicy';
+import { classify, Day, DownloadPolicy, inWindow, seriesKey } from './DownloadPolicy';
+import { assess, failureRecord, isRestricted, recordOutcome, type Assessment } from './DownloadRecovery';
 import { ObservableArray, type IObservable } from './Observable';
-import { Chapter, MangaPlugin } from './providers/MangaPlugin';
+import { Chapter, type ChapterAccess, MangaPlugin } from './providers/MangaPlugin';
 import type { StoreableMediaContainer, MediaItem } from './providers/MediaPlugin';
 import { Store, type StorageController } from './StorageController';
 import { Key } from './SettingsGlobal';
@@ -16,6 +17,7 @@ type Media = StoreableMediaContainer<MediaItem>;
 type SavedTask = {
     site: string; series: string; title: string; id: string; chapter: string;
     paused: boolean; manual: boolean; error?: string;
+    assessment?: Assessment; recovery?: boolean; access?: ChapterAccess; revision?: string;
 };
 export type QueueResult = { accepted: number; skipped: Record<string, number> };
 
@@ -28,6 +30,7 @@ export class DownloadManager {
     public readonly Ready: Promise<void>;
     private readonly queue = new ObservableArray<DownloadTask, DownloadManager>([], this);
     private readonly active = new Set<DownloadTask>();
+    private readonly paceUntil = new Map<string, number>();
     private readonly clearing = new Set<string>();
     private readonly pausedByUser = new Set<DownloadTask>();
     private failedDownloads: Record<string, number> = {};
@@ -58,6 +61,32 @@ export class DownloadManager {
     }
 
     public GetDownloadKey(task: DownloadTask) { return downloadKey(task.Media); }
+
+    public get Failures() {
+        return this.scheduler?.GetAllScheduled().filter(entry => entry.status === 'failed' && entry.failure) ?? [];
+    }
+
+    public Recovered(key: string) {
+        const failure = this.scheduler?.GetSchedule(key)?.failure;
+        return !!failure?.incident && !failure.hold && failure.access === 'viewable'
+            && this.Policy.sites[failure.site]?.media?.recovered === failure.incident;
+    }
+
+    public ProbeCandidate(key: string) {
+        const failure = this.Schedule(key)?.failure;
+        return !!failure?.incident && !failure.hold && failure.access === 'viewable'
+            && this.Policy.Status(failure.site) === 'testing' && this.Policy.sites[failure.site].media?.since === failure.incident;
+    }
+
+    public RetryChapter(key: string) {
+        const failure = this.scheduler?.GetSchedule(key)?.failure;
+        const plugin = this.plugins?.WebsitePlugins.find(p => p.Identifier === failure?.site);
+        if (!(plugin instanceof MangaPlugin)) throw new Error('Website unavailable');
+        return this.Enqueue(plugin.CreateEntry(failure.series, failure.title).CreateEntry(failure.id, failure.chapter));
+    }
+
+    public SaveReview(key: string) { return this.scheduler.SaveReview(key); }
+    public Schedule(key: string) { return this.scheduler?.GetSchedule(key); }
 
     private Site(task: DownloadTask) {
         return task.Media.Parent?.Parent?.Identifier ?? '';
@@ -119,7 +148,10 @@ export class DownloadManager {
                 .map(task => ({
                     site: this.Site(task), series: task.Media.Parent.Identifier, title: task.Media.Parent.Title,
                     id: task.Media.Identifier, chapter: task.Media.Title, paused: this.pausedByUser.has(task),
-                    manual: task.Manual, error: task.Status.Value === Status.Failed ? task.Errors.Value[0]?.message || 'Failed' : undefined
+                    manual: task.Manual, error: task.Status.Value === Status.Failed ? task.Errors.Value[0]?.message || 'Failed' : undefined,
+                    assessment: task.Assessment, recovery: task.Recovery,
+                    access: task.Media instanceof Chapter ? task.Media.Parent.ChapterAccess.get(task.Media.Identifier) : undefined,
+                    revision: task.Media instanceof Chapter ? task.Media.Parent.Parent.ParserRevision : undefined
                 }));
             return this.storage.SavePersistent?.([...entries, ...this.missing], Store.Downloads, 'queue');
         }).catch(error => {
@@ -129,7 +161,9 @@ export class DownloadManager {
         return this.writing;
     }
 
+    private plugins?: PluginController;
     public async Restore(plugins: PluginController) {
+        this.plugins = plugins;
         await Promise.all([this.Ready, this.scheduler?.Ready]);
         const entries = await this.storage.LoadPersistent<SavedTask[]>(Store.Downloads, 'queue') ?? [];
         const restored: DownloadTask[] = [];
@@ -140,8 +174,17 @@ export class DownloadManager {
                 continue;
             }
             const chapter = plugin.CreateEntry(entry.series, entry.title).CreateEntry(entry.id, entry.chapter);
+            if (entry.access && entry.revision === plugin.ParserRevision) chapter.Parent.ChapterAccess.set(entry.id, entry.access);
             const task = this.Create(chapter, entry.manual);
+            task.Assessment = entry.assessment;
+            task.Recovery = entry.recovery;
+            const failure = this.Schedule(downloadKey(chapter))?.failure;
             if (entry.error) task.Fail(new Error(entry.error));
+            else if (!entry.manual && !entry.paused && failure && plugin.ParserRevision
+                && plugin.ParserRevision !== (failure.reviewed ?? failure.revision)) {
+                // A queued retry from an older parser needs fresh access evidence.
+                task.Fail(new Error('Waiting for parser review'));
+            }
             if (entry.paused) {
                 task.Pause();
                 this.pausedByUser.add(task);
@@ -157,25 +200,36 @@ export class DownloadManager {
         await this.EnqueueWithOptions(containers, { manualOverride: containers.length === 1 });
     }
 
-    public async EnqueueWithOptions(containers: Media[], options: { manualOverride?: boolean } = {}): Promise<QueueResult> {
+    public async EnqueueWithOptions(containers: Media[], options: {
+        manualOverride?: boolean; recovered?: boolean; entries?: readonly Chapter[]; probeKey?: string;
+        onSkip?: (media: Media, reason: string) => void;
+    } = {}): Promise<QueueResult> {
         await Promise.all([this.Ready, this.scheduler?.Ready]);
         const manual = options.manualOverride ?? false;
         const result: QueueResult = { accepted: 0, skipped: {} };
         const tasks = this.queue.Value.slice();
         const byKey = new Map(tasks.map(task => [downloadKey(task.Media), task]));
+        const groups = new Map<Chapter['Parent'], DownloadTask[]>();
         for (const media of containers) {
             const key = downloadKey(media);
             const existing = media instanceof Chapter ? byKey.get(key) : tasks.find(task => task.Media.IsSameAs(media));
             const task = existing ?? this.Create(media, manual);
             const site = this.Site(task);
+            const failure = this.Schedule(key)?.failure;
+            const recovery = !manual && media instanceof Chapter && media.Access === 'viewable'
+                && (failure?.retry || options.recovered && this.Recovered(key) || options.probeKey === key && this.ProbeCandidate(key));
             let reason: string;
             if (existing && (this.active.has(task) || ![Status.Failed, Status.Completed].includes(task.Status.Value))) reason = 'in queue';
             else if (!manual && this.Policy.Blocked(site)) reason = this.Policy.Status(site);
-            else if (!manual && this.HasRecentFailure(task)) reason = 'cooldown';
-            else if (!manual && this.scheduler && !this.scheduler.ShouldDownload(key)) reason = this.scheduler.IsDownloaded(key) ? 'downloaded' : 'not due';
+            else if (!manual && media instanceof Chapter && isRestricted(media.Access)) reason = media.Access;
+            else if (!manual && failure?.hold) reason = failure.hold;
+            else if (!manual && this.scheduler?.IsDownloaded(key)) reason = 'downloaded';
+            else if (!manual && !recovery && this.HasRecentFailure(task)) reason = 'cooldown';
+            else if (!manual && !recovery && this.scheduler && !this.scheduler.ShouldDownload(key)) reason = 'not due';
             else if (!manual && existing?.Status.Value === Status.Completed && !this.scheduler) reason = 'downloaded';
             if (reason) {
                 result.skipped[reason] = (result.skipped[reason] ?? 0) + 1;
+                options.onSkip?.(media, reason);
                 continue;
             }
             if (existing && existing.Media !== media && media instanceof Chapter) {
@@ -190,11 +244,33 @@ export class DownloadManager {
                 tasks.push(task);
                 byKey.set(key, task);
             }
+            if (media instanceof Chapter) {
+                const admitted = byKey.get(key);
+                admitted.Recovery = !!recovery;
+                admitted.Assessment = undefined;
+                if (!groups.has(media.Parent)) groups.set(media.Parent, []);
+                groups.get(media.Parent).push(admitted);
+            }
             result.accepted++;
         }
         if (result.accepted) {
+            for (const [parent, group] of groups) {
+                const entries = options.entries ?? parent.Entries.Value;
+                const assessment = assess(entries, new Set(group.map(t => t.Media.Identifier)));
+                for (const task of group) task.Assessment = assessment;
+            }
             this.queue.Value = tasks;
             await this.SaveQueue();
+            for (const group of groups.values()) {
+                for (const task of group) {
+                    const key = downloadKey(task.Media);
+                    const failure = this.Schedule(key)?.failure;
+                    if (failure?.retry && task.Recovery) {
+                        failure.retry = false;
+                        await this.SaveReview(key);
+                    }
+                }
+            }
             this.Process();
         }
         return result;
@@ -242,6 +318,8 @@ export class DownloadManager {
             }
             if (action === 'retry' && target.Status.Value === Status.Failed) {
                 target.Manual = true;
+                target.Assessment = undefined;
+                target.Recovery = false;
                 target.Resume();
             }
         }
@@ -256,8 +334,12 @@ export class DownloadManager {
         if (task.Status.Value !== Status.Queued || site?.paused || site?.limitedUntil > Date.now()) return false;
         if (this.clearing.has(downloadKey(task.Media))) return false;
         const { start, end } = this.Policy.settings;
-        if (!task.Manual && (this.Policy.Blocked(id) || !inWindow(new Date().getHours(), start, end))) return false;
+        if (!task.Manual && (!this.Policy.CanStart(id, 'media') || !inWindow(new Date().getHours(), start, end))) return false;
+        if (this.Policy.Status(id) === 'testing' && !this.Policy.CanStart(id, 'media')) return false;
+        if (!task.Manual && task.Media instanceof Chapter && this.Policy.series[seriesKey(task.Media.Parent)]?.cadence === 'suspended') return false;
         const active = [...this.active].filter(item => this.Site(item) === id);
+        if (task.Recovery && (active.length || this.paceUntil.get(id) > Date.now())) return false;
+        if (active.some(item => item.Recovery)) return false;
         return active.length < (site?.parallel || 1) && !active.some(item => item.Media.IsSameAs(task.Media));
     }
 
@@ -273,17 +355,21 @@ export class DownloadManager {
                 break;
             }
             this.active.add(task);
-            void this.Run(task).catch(error => {
+            const id = this.Site(task);
+            const operation = this.Policy.Begin(id);
+            void this.Run(task, operation.testing).catch(error => {
                 this.Policy.warning = String(error);
                 this.Policy.Changed.Value++;
             }).finally(() => {
+                operation.finish();
+                if (task.Recovery) this.paceUntil.set(id, Date.now() + 1000);
                 this.active.delete(task);
                 this.Process();
             });
         }
     }
 
-    private async Run(task: DownloadTask) {
+    private async Run(task: DownloadTask, probe: boolean) {
         const site = this.Site(task);
         const key = this.GetDownloadKey(task);
         try {
@@ -311,7 +397,7 @@ export class DownloadManager {
             if (task.Status.Value === Status.Paused && !this.pausedByUser.has(task)) {
                 task.Resume();
             } else if (task.Status.Value === Status.Completed) {
-                this.Policy.Success(site, 'media');
+                this.Policy.Success(site, 'media', probe);
                 let path = task.Media instanceof Chapter ? task.Media.OutputPath : '';
                 if (task.Media instanceof Chapter && this.AfterDownload) {
                     try { path = await this.AfterDownload(task.Media); }
@@ -333,11 +419,24 @@ export class DownloadManager {
                         task.Pause();
                     }
                 } else {
-                    this.Policy.Failure(site, 'media', error);
+                    const chapter = task.Media instanceof Chapter ? task.Media : undefined;
+                    const incident = chapter && recordOutcome(task.Assessment, chapter, result);
+                    if (incident) this.Policy.Suspend(site, 'media', info.series, incident);
+                    else if (!chapter || chapter.Access === 'viewable' || result === 'rate limit') {
+                        this.Policy.Failure(site, 'media', error, task.Media.Parent?.Identifier);
+                    }
                     if (result === 'rate limit') task.Resume();
-                    else if (result !== 'login required') {
-                        this.scheduler?.MarkFailed(key, this.GetDownloadCooldownDays(task));
-                        await this.RecordDownloadFailure(task);
+                    else {
+                        const previous = this.Schedule(key);
+                        const failure = chapter && failureRecord(chapter, result, this.Policy, (previous?.attemptCount ?? 0) + 1, previous?.failure);
+                        if (probe && (!chapter || failure.access === 'viewable')) this.Policy.Suspend(site, 'media', info.series, `Recovery failed: ${result}`);
+                        if (failure && (result === 'access unknown' || isRestricted(failure.access))) {
+                            this.scheduler?.Hold(key, failure);
+                        } else {
+                            this.scheduler?.MarkFailed(key, this.GetDownloadCooldownDays(task), failure);
+                            await this.RecordDownloadFailure(task);
+                        }
+                        task.Assessment = undefined;
                     }
                     if (result === 'login required') this.Policy.warning = `Sign in to ${site}, then retry the download.`;
                 }

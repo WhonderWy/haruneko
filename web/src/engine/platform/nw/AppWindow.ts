@@ -15,7 +15,9 @@ export default class implements IAppWindow {
     };
 
     constructor(private readonly nwWindow: NWJS_Helpers.win, private readonly splashURL: string) {
-        // TODO: Confirm really want to close => nwWindow.on('beforunload', ...)
+        // NW.js associates close interception with the current document. The
+        // background page owns the tray, but navigation resets this listener.
+        if (nw.process.env.HARUNEKO_TRAY === '1') nwWindow.on('close', () => nwWindow.hide());
 
         // TODO: Provisional fullscreen detection needs to be improved ...
         setInterval(this.#DetectMaximized.bind(this), 250);

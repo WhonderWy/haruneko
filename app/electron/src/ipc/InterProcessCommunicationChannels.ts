@@ -61,5 +61,6 @@ export namespace Channels {
         LoadMediaContainerFromURL = 'RemoteProcedureCallContract::LoadMediaContainerFromURL',
         OpenPath = 'RemoteProcedureCallContract::OpenPath',
         Output = 'RemoteProcedureCallContract::Output',
+        VerifyFolder = 'RemoteProcedureCallContract::VerifyFolder',
     };
 }

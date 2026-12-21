@@ -17,6 +17,6 @@ export class InteractiveFileContentProvider {
     }
 
     public async PickDirectory(startIn: WellKnownDirectory | FileSystemHandle): Promise<FileSystemDirectoryHandle> {
-        return window.showDirectoryPicker({ startIn });
+        return window.showDirectoryPicker({ startIn, mode: 'readwrite' });
     }
 }

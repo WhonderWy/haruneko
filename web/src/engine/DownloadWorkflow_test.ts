@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
-import { AutoDownloadScheduler, due } from './AutoDownloadScheduler';
+import { AutoDownloadScheduler, deferList, due, nextCheck } from './AutoDownloadScheduler';
+import { assess, failureRecord, recordOutcome, reviewFailure } from './DownloadRecovery';
 import { DownloadManager, downloadKey } from './DownloadManager';
 import { DownloadPages, validateImage } from './DownloadPages';
 import { classify, Day, defaults, DownloadPolicy, inWindow, retryTime } from './DownloadPolicy';
 import { DownloadScheduler } from './DownloadScheduler';
-import { Status } from './DownloadTask';
+import { DownloadTask, Status } from './DownloadTask';
 import { verifyArchive } from './exporters/VerifiedOutput';
 import { MangaPlugin, Manga, Chapter } from './providers/MangaPlugin';
 import { Store, type StorageController } from './StorageController';
@@ -17,6 +18,7 @@ import type { SettingsManager } from './SettingsManager';
 import { LibraryBackup } from './LibraryBackup';
 import { InteractiveFileContentProvider } from './InteractiveFileContentProvider';
 import { Key } from './SettingsGlobal';
+import * as timers from './BackgroundTimers';
 
 function storage() {
     const buckets = new Map<Store, Record<string, unknown>>();
@@ -76,13 +78,22 @@ describe('download policies', () => {
         expect(policy.Status('site')).toBe('degraded');
         policy.Success('site', 'list');
         expect(policy.Status('site')).toBe('healthy');
-        policy.Failure('site', 'media', new Error('HTTP 503'));
-        policy.Failure('site', 'media', new Error('HTTP 503'));
+        policy.Failure('site', 'media', new Error('HTTP 503'), 'one');
+        policy.Failure('site', 'media', new Error('HTTP 503'), 'two');
         policy.Success('site', 'list');
         expect(policy.Status('site')).toBe('suspended');
+        policy.Success('site', 'media', false);
+        expect(policy.Status('site')).toBe('suspended');
         expect(policy.Status('site', Date.now() + Day)).toBe('testing');
+        vi.useFakeTimers();
+        vi.advanceTimersByTime(Day);
+        expect(policy.CanStart('site', 'list')).toBe(false);
+        expect(policy.CanStart('site', 'media')).toBe(true);
+        const operation = policy.Begin('site');
+        expect(policy.CanStart('site', 'media')).toBe(false);
         policy.Site('site').manual = true;
-        policy.Success('site', 'media');
+        policy.Success('site', 'media', operation.testing);
+        operation.finish();
         expect(policy.Blocked('site')).toBe(true);
         policy.Site('site').manual = false;
         expect(policy.Status('site')).toBe('healthy');
@@ -112,6 +123,173 @@ describe('download policies', () => {
         expect(due(pref, 7, 114 * Day)).toBe(true);
         expect(due({ cadence: 'completed' }, 7)).toBe(false);
         expect(due({ cadence: 'monthly', checked: Day }, 7, 5 * Day)).toBe(false);
+    });
+});
+
+describe('website incidents and parser review', () => {
+    it('suspends immediately after a complete failed assessment and preserves waiting work across restart', async () => {
+        const { manager, db } = await fixture();
+        const entries = [chapter('1'), chapter('2')];
+        const run = vi.spyOn(DownloadTask.prototype, 'Run').mockImplementation(async function(this: DownloadTask) {
+            this.Fail(new Error('No pages found'));
+        });
+        await manager.EnqueueWithOptions(entries, { entries });
+        await manager.EnqueueWithOptions([chapter('next')]);
+        await manager.Control('resume');
+        await vi.waitFor(() => expect(manager.Failures).toHaveLength(2));
+        expect(run).toHaveBeenCalledTimes(2);
+        expect(manager.Policy.Status('site')).toBe('suspended');
+        const events = manager.Policy.history.filter(item => item.result === 'media suspended');
+        expect(events).toHaveLength(1);
+        expect(events[0].detail).toContain('All 2 viewable chapters failed (parser: 2)');
+        expect(manager.Queue.Value.at(-1).Status.Value).toBe(Status.Queued);
+        await manager.Control('pause');
+        const restored = (await fixture(db)).manager;
+        await restored.Restore({ WebsitePlugins: [plugin] } as unknown as PluginController);
+        expect(restored.Policy.Status('site')).toBe('suspended');
+        expect(restored.Queue.Value.at(-1).Media.Identifier).toBe('next');
+        expect(restored.Failures.map(entry => entry.failure.hold)).toEqual(['Needs review', 'Needs review']);
+    });
+
+    it('requires complete coverage of viewable chapters and ignores restrictions and non-source errors', () => {
+        const entries = [chapter('1'), chapter('2')];
+        expect(assess([], new Set())).toBeUndefined();
+        expect(assess(entries, new Set(['1']))).toBeUndefined();
+        const selected = new Set(['1', '2']);
+        for (const result of ['disk', 'storage', 'cancelled', 'login required', 'access unknown', 'offline', 'rate limit'] as const) {
+            const batch = assess(entries, selected);
+            expect(recordOutcome(batch, entries[0], result)).toBeUndefined();
+            expect(recordOutcome(batch, entries[1], 'server')).toBeUndefined();
+        }
+        Object.defineProperty(entries[1], 'Access', { value: 'unknown', configurable: true });
+        expect(assess(entries, selected)).toBeUndefined();
+        Object.defineProperty(entries[1], 'Access', { value: 'paid' });
+        const batch = assess(entries, new Set(['1']));
+        expect(recordOutcome(batch, entries[0], 'parser')).toContain('All 1 viewable chapters failed');
+        expect(recordOutcome(batch, entries[0], 'parser')).toBeUndefined();
+    });
+
+    it('uses distinct series for partial failures and offers only the recovered outage for retry', async () => {
+        const { manager, scheduler } = await fixture();
+        const policy = manager.Policy;
+        for (let i = 0; i < 3; i++) policy.Failure('site', 'media', new Error('HTTP 503'), 'one');
+        expect(policy.Status('site')).toBe('degraded');
+        policy.Failure('site', 'media', new Error('HTTP 503'), 'two');
+        expect(policy.Status('site')).toBe('suspended');
+        const entries = [chapter('1'), chapter('2'), chapter('3')];
+        for (const item of entries) scheduler.MarkFailed(downloadKey(item), 7, failureRecord(item, 'server', policy, 1));
+        scheduler.GetSchedule(downloadKey(entries[1])).failure.incident--;
+        scheduler.GetSchedule(downloadKey(entries[2])).failure.hold = 'Needs review';
+        policy.Site('site').media.until = Date.now() - 1;
+        expect(manager.ProbeCandidate(downloadKey(entries[0]))).toBe(true);
+        policy.Success('site', 'media', true);
+        expect((await manager.EnqueueWithOptions(entries, { recovered: true })).accepted).toBe(1);
+        expect(manager.Queue.Value[0].Media.Identifier).toBe('1');
+        expect(manager.Queue.Value[0].Recovery).toBe(true);
+    });
+
+    it('keeps a mixed assessment local and excludes uncertain access from recovery failures', async () => {
+        const { manager } = await fixture();
+        const entries = [chapter('ok'), chapter('missing')];
+        vi.spyOn(DownloadTask.prototype, 'Run').mockImplementation(async function(this: DownloadTask) {
+            if (this.Media.Identifier !== 'ok') this.Fail(new Error('HTTP 404'));
+            else Object.defineProperty(this, 'Status', { value: { Value: Status.Completed } });
+        });
+        await manager.EnqueueWithOptions(entries, { entries });
+        await manager.Control('resume');
+        await vi.waitFor(() => expect(manager.Failures).toHaveLength(1));
+        expect(manager.Policy.Status('site')).toBe('healthy');
+        manager.Policy.Suspend('site', 'media', 'Series', 'outage');
+        manager.Policy.Site('site').media.until = Date.now() - 1;
+        const unknown = chapter('unknown');
+        Object.defineProperty(unknown, 'Access', { value: 'unknown' });
+        vi.spyOn(DownloadTask.prototype, 'Run').mockImplementation(async function(this: DownloadTask) {
+            this.Fail(new Error('HTTP 503'));
+        });
+        await manager.EnqueueWithOptions([unknown]);
+        await vi.waitFor(() => expect(manager.Failures).toHaveLength(2));
+        expect(manager.Policy.Status('site')).toBe('testing');
+        expect(manager.Schedule(downloadKey(unknown)).failure.hold).toBe('Needs review');
+    });
+
+    it('restores unrelated cooldowns and review holds when access returns', async () => {
+        const { manager } = await fixture();
+        for (const count of [1, 5]) {
+            const failure = failureRecord(chapter('server'), 'server', manager.Policy, count);
+            expect(reviewFailure(failure, 'v2', 'paid', true)).toBe(true);
+            expect(failure.hold).toBe('Unavailable');
+            expect(reviewFailure(failure, 'v2', 'viewable', true)).toBe(true);
+            expect(failure.retry).toBe(false);
+            expect(failure.hold).toBe(count === 5 ? 'Needs review' : undefined);
+        }
+    });
+
+    it('requires a fresh review before resuming an automatic retry on a newer parser', async () => {
+        const { db, manager, scheduler } = await fixture();
+        const source = Object.create(plugin) as MangaPlugin;
+        source.ParserRevision = 'old';
+        const parent = new Manga(null, source, 'series', 'Series');
+        const item = parent.CreateEntry('retry', 'Retry');
+        parent.ChapterAccess.set('retry', 'viewable');
+        const key = downloadKey(item);
+        const failure = failureRecord(item, 'parser', manager.Policy, 1);
+        source.ParserRevision = 'updated';
+        reviewFailure(failure, source.ParserRevision, 'viewable', true);
+        scheduler.MarkFailed(key, 7, failure);
+        await manager.EnqueueWithOptions([item]);
+        const plugins = { WebsitePlugins: [source] } as unknown as PluginController;
+        const same = (await fixture(db)).manager;
+        await same.Restore(plugins);
+        const queued = same.Queue.Value[0];
+        expect(queued.Status.Value).toBe(Status.Queued);
+        expect((queued.Media as Chapter).Parent.ChapterAccess.get('retry')).toBe('viewable');
+        source.ParserRevision = 'newer';
+        const updated = (await fixture(db)).manager;
+        await updated.Restore(plugins);
+        expect(updated.Queue.Value[0].Status.Value).toBe(Status.Failed);
+        expect(updated.Schedule(key).failure.reviewed).toBe('updated');
+    });
+
+    it('holds repeated 404s and other failures independently, with manual override and success reset', async () => {
+        const { manager, scheduler } = await fixture();
+        const item = chapter('failure');
+        const key = downloadKey(item);
+        for (const [reason, limit, expected] of [['unavailable', 3, 'Unavailable'], ['server', 5, 'Needs review']] as const) {
+            for (let i = 1; i <= limit; i++) {
+                const row = failureRecord(item, reason, manager.Policy, i, scheduler.GetSchedule(key)?.failure);
+                scheduler.MarkFailed(key, 7, row);
+                expect(row.hold).toBe(i === limit ? expected : undefined);
+            }
+            expect((await manager.EnqueueWithOptions([item])).skipped).toEqual({ [expected]: 1 });
+            scheduler.MarkDownloaded(key);
+            expect(scheduler.GetSchedule(key).failure).toBeUndefined();
+        }
+        expect((await manager.EnqueueWithOptions([item], { manualOverride: true })).accepted).toBe(1);
+    });
+
+    it('reviews each new parser once, retaining restricted or uncertain access', async () => {
+        const { manager } = await fixture();
+        for (const access of ['viewable', 'unknown', 'paid', 'region restricted', 'login required', 'removed', 'unreleased'] as const) {
+            const row = failureRecord(chapter('1'), 'parser', manager.Policy, 1);
+            row.revision = row.reviewed = 'old';
+            expect(reviewFailure(row, 'old', access)).toBe(access !== 'viewable');
+            expect(reviewFailure(row, 'new', access)).toBe(true);
+            expect(row.retry).toBe(access === 'viewable');
+            expect(row.hold).toBe(access === 'viewable' ? undefined : access === 'unknown' ? 'Needs review' : 'Unavailable');
+            expect(reviewFailure(row, 'new', access)).toBe(false);
+        }
+    });
+
+    it('persists the next series check and caps consecutive list failures at one week', async () => {
+        vi.useFakeTimers();
+        const { manager, db } = await fixture();
+        const pref = manager.Policy.series.example = { checked: Date.now() };
+        for (const hours of [1, 6, 24, 72, 168, 168]) {
+            deferList(pref);
+            expect(nextCheck(pref, 7)).toBe(Date.now() + hours * 3600000);
+        }
+        await manager.Policy.Save();
+        expect((await fixture(db)).manager.Policy.series.example.retryListAt).toBe(nextCheck(pref, 7));
     });
 });
 
@@ -197,9 +375,127 @@ describe('persistent downloads', () => {
         await expect(verifyArchive(blob, 1)).resolves.toBeUndefined();
         await expect(verifyArchive(blob.slice(0, 10))).rejects.toThrow();
     });
+
+    it('keeps temporary page storage failures out of the website counters', async () => {
+        vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ close() {} })));
+        const { db, manager } = await fixture();
+        vi.spyOn(db, 'SaveTemporary').mockRejectedValue(new Error('IndexedDB transaction failed'));
+        const pages = new DownloadPages(db, 'test', manager.Policy, 'site');
+        const item = { Parent: null, Fetch: async () => new Blob(['data']) };
+        const error = await pages.Fetch([item], new AbortController().signal, new Map(), () => {}).catch(error => error);
+        expect(classify(error)).toBe('storage');
+    });
 });
 
 describe('Download ALL series', () => {
+    function scanFixture(manager: DownloadManager, entries: Chapter[]) {
+        const parent = entries[0].Parent;
+        const bookmark = {
+            Parent: parent.Parent, Title: parent.Title, StorageKey: 'site :: series', Entries: { Value: entries },
+            ChapterAccess: parent.ChapterAccess, Update: vi.fn(), GetUnflaggedContent: async () => entries
+        };
+        const bookmarks = { Entries: { Value: [bookmark] } };
+        const scanner = {
+            Directory: { EnsureAccess: vi.fn() }, Scan: vi.fn(),
+            Path: (item: Chapter) => [item.Title], Inspect: vi.fn<(_: Chapter) => string>(() => 'missing')
+        };
+        const settings = { OpenScope: () => ({ Get: () => ({ Value: true }) }) };
+        const auto = new AutoDownloadScheduler(manager, scanner as unknown as DownloadDirectoryScanner, bookmarks as unknown as BookmarkPlugin,
+            settings as unknown as SettingsManager, { LoadContainerFlags: vi.fn() } as unknown as ItemflagManager);
+        return { auto, bookmark, bookmarks, scanner };
+    }
+
+    it('refreshes affected parser failures once, preserving holds and unrelated cooldowns across restarts', async () => {
+        const { manager, scheduler, db } = await fixture();
+        const source = Object.create(plugin) as MangaPlugin;
+        source.ParserRevision = 'original';
+        const parent = new Manga(null, source, 'series', 'Series');
+        const items = ['fixed', 'locked', 'unknown', 'server', 'held', 'stored'].map(id => new Chapter(null, parent, id, id));
+        for (const item of items) {
+            const server = ['server', 'held'].includes(item.Identifier);
+            scheduler.MarkFailed(downloadKey(item), 7, failureRecord(item, server ? 'server' : 'parser', manager.Policy, item.Identifier === 'held' ? 5 : 1));
+        }
+        const { auto, bookmark, scanner } = scanFixture(manager, items);
+        manager.Policy.series[bookmark.StorageKey] = { checked: Date.now() };
+        expect((await auto.Run('automatic')).checked).toBe(0);
+        source.ParserRevision = 'new';
+        bookmark.Update.mockImplementation(() => {
+            parent.ChapterAccess.set('locked', 'paid');
+            parent.ChapterAccess.set('unknown', 'unknown');
+        });
+        scanner.Inspect.mockImplementation((item: Chapter) => item.Identifier === 'stored' ? 'stored' : 'missing');
+        const report = await auto.Run('automatic');
+        expect(report).toMatchObject({ checked: 1, accepted: 1, skipped: { paid: 1, 'Needs review': 2, 'not due': 1, stored: 1 } });
+        expect(manager.Queue.Value[0].Media.Identifier).toBe('fixed');
+        expect(manager.Queue.Value[0].Recovery).toBe(true);
+        expect((await auto.Run('automatic')).checked).toBe(0);
+        expect(bookmark.Update).toHaveBeenCalledTimes(1);
+        const restored = (await fixture(db)).manager;
+        expect(restored.Failures.every(entry => entry.failure.reviewed === 'new')).toBe(true);
+        expect(restored.Schedule(downloadKey(items[0])).failure.retry).toBe(false);
+        expect(restored.Schedule(downloadKey(items[1])).failure.hold).toBe('Unavailable');
+        expect(restored.Schedule(downloadKey(items[2])).failure.hold).toBe('Needs review');
+        expect((await scanFixture(restored, items).auto.Run('automatic')).checked).toBe(0);
+    });
+
+    it('offers one outage probe through cooldown and keeps other chapters deferred', async () => {
+        const { manager, scheduler } = await fixture();
+        const entries = [chapter('1'), chapter('2')];
+        const { auto } = scanFixture(manager, entries);
+        manager.Policy.Suspend('site', 'media', 'Series', 'HTTP 503');
+        for (const item of entries) scheduler.MarkFailed(downloadKey(item), 7, failureRecord(item, 'server', manager.Policy, 1));
+        expect((await auto.Run('all')).skippedSeries).toBe(1);
+        manager.Policy.Site('site').media.until = Date.now() - 1;
+        expect(await auto.Run('all')).toMatchObject({ accepted: 1, skipped: { 'not due': 1 } });
+        expect(manager.Queue.Value[0].Recovery).toBe(true);
+        expect(manager.Queue.Value[0].Status.Value).toBe(Status.Queued);
+        expect(manager.Policy.Status('site')).toBe('testing');
+    });
+
+    it('tries another series after a media test finds only local copies', async () => {
+        const { manager } = await fixture();
+        const { auto, bookmark, bookmarks, scanner } = scanFixture(manager, [chapter('local')]);
+        const other = { ...bookmark, StorageKey: 'site :: other', Update: vi.fn() };
+        bookmarks.Entries.Value.push(other);
+        scanner.Inspect.mockReturnValue('stored');
+        manager.Policy.Suspend('site', 'media', 'Series', 'HTTP 503');
+        manager.Policy.Site('site').media.until = Date.now() - 1;
+        expect((await auto.Run('automatic')).checked).toBe(1);
+        expect((await auto.Run('automatic')).checked).toBe(1);
+        expect(bookmark.Update).toHaveBeenCalledTimes(1);
+        expect(other.Update).toHaveBeenCalledTimes(1);
+    });
+
+    it('catches up once on reconnect or resume, respecting the check window and stop', async () => {
+        vi.spyOn(timers, 'SetInterval').mockResolvedValue(1);
+        vi.spyOn(timers, 'ClearInterval').mockImplementation(() => {});
+        vi.stubGlobal('document', new EventTarget());
+        vi.stubGlobal('window', new EventTarget());
+        vi.stubGlobal('navigator', { onLine: false });
+        const { manager } = await fixture();
+        const { auto, bookmark } = scanFixture(manager, [chapter('1')]);
+        await auto.Start();
+        expect(auto.Busy).toBe(false);
+        vi.stubGlobal('navigator', { onLine: true });
+        window.dispatchEvent(new Event('online'));
+        document.dispatchEvent(new Event('resume'));
+        await vi.waitFor(() => expect(auto.Busy).toBe(false));
+        expect(bookmark.Update).toHaveBeenCalledTimes(1);
+        manager.Policy.series[bookmark.StorageKey].checked -= Day;
+        const hour = new Date().getHours();
+        manager.Policy.settings.start = (hour + 2) % 24;
+        manager.Policy.settings.end = (hour + 3) % 24;
+        document.dispatchEvent(new Event('resume'));
+        expect(auto.Busy).toBe(false);
+        manager.Policy.settings.start = manager.Policy.settings.end;
+        document.dispatchEvent(new Event('resume'));
+        await vi.waitFor(() => expect(auto.Busy).toBe(false));
+        expect(bookmark.Update).toHaveBeenCalledTimes(2);
+        auto.Stop();
+        window.dispatchEvent(new Event('online'));
+        expect(auto.Busy).toBe(false);
+    });
+
     it('skips absent records but detects interrupted image exports during and after a scan', async () => {
         const { db, scheduler, manager } = await fixture();
         const item = chapter('1');

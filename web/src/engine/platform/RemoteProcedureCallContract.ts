@@ -7,6 +7,7 @@ export interface IRemoteProcedureCallContract {
     LoadMediaContainerFromURL(url: string): Promise<void>;
     ShowItemInFolder(path: string, ...segments: string[]): Promise<void>;
     Output(root: string, command: string, segments: string[]): Promise<number>;
+    VerifyFolder(root: string, marker: string): Promise<string>;
     DownloadAllSmart(): Promise<void>;
     GetDownloadSchedule(): Promise<any>;
 }
