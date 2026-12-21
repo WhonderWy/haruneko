@@ -77,12 +77,12 @@ export default class extends DecoratableMangaScraper {
         switch (type) {
             case 'all-chapters': {
                 return data.reduce((accumulator: Chapter[], volume) => {
-                    const chapters = volume.chapters.map(({ hash_id: id, name }) => new Chapter(this, manga, `chapter/${id}`, name.replace(manga.Title, '').trim() || name));
+                    const chapters = volume.chapters.map(entry => new Chapter(this, manga, `chapter/${entry.hash_id}`, entry.name.replace(manga.Title, '').trim() || entry.name).WithMetadata(entry));
                     return accumulator.concat(chapters);
                 }, []);
             }
             case 'volumes': {
-                return data.map(({ hash_id: id, name }) => new Chapter(this, manga, `volume/${id}`, name.replace(manga.Title, '').trim() || name));
+                return data.map(entry => new Chapter(this, manga, `volume/${entry.hash_id}`, entry.name.replace(manga.Title, '').trim() || entry.name).WithMetadata(entry));
             }
         }
         return [];

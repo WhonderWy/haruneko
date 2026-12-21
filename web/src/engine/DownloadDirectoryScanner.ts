@@ -114,7 +114,7 @@ export class DownloadDirectoryScanner {
         return total > 0 && (!count || total === count);
     }
 
-    async Inspect(chapter: Chapter, deep: boolean): Promise<Result> {
+    async Inspect(chapter: Chapter, deep: boolean, allowFetch = true): Promise<Result> {
         const key = downloadKey(chapter);
         const [record, interrupted, damaged] = await Promise.all([
             this.Load<RecordEntry>('output:' + key),
@@ -138,7 +138,7 @@ export class DownloadDirectoryScanner {
         const previouslyStored = this.scheduler.isDownloaded(key) || !!record;
         if (handle) {
             let expectedCount = record?.count;
-            if (deep && !expectedCount && !interrupted && handle.kind === 'directory') {
+            if (deep && allowFetch && !expectedCount && !interrupted && handle.kind === 'directory') {
                 try {
                     await chapter.Update();
                     expectedCount = chapter.Entries.Value.length;

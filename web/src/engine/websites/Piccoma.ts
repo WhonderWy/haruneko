@@ -170,8 +170,14 @@ export default class extends DecoratableMangaScraper {
     }
 
     private async FetchEpisodes(manga: Manga): Promise<Chapter[]> {
-        const data = await FetchCSS<HTMLAnchorElement>(new Request(new URL(`/web/product/${manga.Identifier}/episodes?etype=E`, this.URI)), 'ul.PCM-epList li a[data-episode_id]');
-        return data.map(element => new Chapter(this, manga, element.dataset.episode_id, element.querySelector('div.PCM-epList_title h2').textContent.trim())).reverse();
+        const data = await FetchCSS(new Request(new URL(`/web/product/${manga.Identifier}/episodes?etype=E`, this.URI)), 'ul.PCM-epList li:has(div.PCM-epList_title h2)');
+        return data.map(element => {
+            const title = element.querySelector('div.PCM-epList_title h2').textContent.trim();
+            const episode = element.querySelector<HTMLElement>('a[data-episode_id]')?.dataset.episode_id;
+            const id = episode || `unlisted:episode:${title}`;
+            if (!episode) manga.SetChapterAccess(id, 'restricted');
+            return new Chapter(this, manga, id, title).WithRow(element);
+        }).reverse();
     }
 
     private async FetchVolumes(manga: Manga): Promise<Chapter[]> {
@@ -179,13 +185,15 @@ export default class extends DecoratableMangaScraper {
         const buttonSelector = ['PCM-prdVol_readBtn', 'PCM-prdVol_freeBtn', 'PCM-prdVol_trialBtn'].map(selector => `a[data-episode_id].${selector}`).join(', ');
         return data.map(element => {
             const title = element.querySelector('.PCM-prdVol_title h2').textContent.trim();
-            return new Chapter(this, manga,
-                element.querySelector<HTMLAnchorElement>(buttonSelector).dataset.episode_id,
-                title.replace(manga.Title, '').trim() || title.trim());
+            const button = element.querySelector<HTMLAnchorElement>(buttonSelector);
+            const id = (button ?? element.querySelector<HTMLElement>('[data-episode_id]'))?.dataset.episode_id ?? `unlisted:${title}`;
+            if (!button) manga.SetChapterAccess(id, 'restricted');
+            return new Chapter(this, manga, id, title.replace(manga.Title, '').trim() || title.trim()).WithRow(element);
         }).reverse();
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page<PageData>[]> {
+        if (chapter.Identifier.startsWith('unlisted:')) throw new Exception(R.Plugin_Common_Chapter_UnavailableError);
         const { links, scrambled } = await FetchWindowScript<PagesData>(new Request(new URL(`./web/viewer/${chapter.Parent.Identifier}/${chapter.Identifier}`, this.URI)), `
             new Promise (resolve => {
                 if (!window._pdata_) {

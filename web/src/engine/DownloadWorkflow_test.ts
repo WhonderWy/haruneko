@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import { AutoDownloadScheduler, deferList, due, nextCheck } from './AutoDownloadScheduler';
 import { assess, failureRecord, recordOutcome, reviewFailure } from './DownloadRecovery';
-import { DownloadManager, downloadKey } from './DownloadManager';
+import { DownloadManager, downloadKey, pincerOrder } from './DownloadManager';
+import { chapterDisplay, indicator, inspectIndicators, validRules } from './ChapterIndicators';
 import { DownloadPages, validateImage } from './DownloadPages';
 import { classify, Day, defaults, DownloadPolicy, inWindow, retryTime } from './DownloadPolicy';
 import { DownloadScheduler } from './DownloadScheduler';
@@ -404,6 +405,126 @@ describe('Download ALL series', () => {
             settings as unknown as SettingsManager, { LoadContainerFlags: vi.fn() } as unknown as ItemflagManager);
         return { auto, bookmark, bookmarks, scanner };
     }
+
+    it('alternates the ends of a descending list without changing it', () => {
+        expect(pincerOrder([])).toEqual([]);
+        expect(pincerOrder([1])).toEqual([1]);
+        expect(pincerOrder([4, 3, 2, 1])).toEqual([1, 4, 2, 3]);
+        expect(pincerOrder(Object.freeze([5, 4, 3, 2, 1]))).toEqual([1, 5, 2, 4, 3]);
+    });
+
+    it.each(['automatic', 'all'] as const)('checks locked stretches and queues isolated free chapters in %s', async mode => {
+        const { manager } = await fixture();
+        const parent = new Manga(null, plugin, 'series', 'Series');
+        const free = [1, 2, 3, 47, 64, 98, 99, 100];
+        const entries = Array.from({ length: 100 }, (_, i) => {
+            const n = 100 - i;
+            const item = parent.CreateEntry(`${n}`, `第${n}話`);
+            return free.includes(n) ? item.WithMetadata({ label: '無料' }, 'viewable')
+                : item.WithMetadata({ label: '有料' }, n % 2 ? 'paid' : undefined);
+        });
+        const { auto, scanner } = scanFixture(manager, entries);
+        expect(await auto.Run(mode)).toMatchObject({ accepted: 8, skipped: { paid: 92 } });
+        expect(manager.Queue.Value.map(task => Number(task.Media.Identifier))).toEqual([1, 100, 2, 99, 3, 98, 47, 64]);
+        expect(entries[0].Identifier).toBe('100');
+        expect(scanner.Inspect).toHaveBeenCalledTimes(8);
+        expect(manager.Queue.Value[0].Assessment).toMatchObject({ total: 100, remaining: 8, excluded: 92 });
+    });
+
+    it('keeps manual selection order, including a single explicit override, and excludes locked items from checks', async () => {
+        const { manager } = await fixture();
+        const entries = [chapter('5'), chapter('4').WithMetadata({ status: '未公開' }), chapter('3'), chapter('2')];
+        const { auto } = scanFixture(manager, entries);
+        expect(await auto.Run('check')).toMatchObject({ accepted: 0, found: 3, skipped: { unreleased: 1 } });
+        expect((await manager.EnqueueWithOptions([entries[1]])).accepted).toBe(0);
+        await manager.EnqueueWithOptions(entries);
+        await manager.Enqueue(entries[1]);
+        expect(manager.Queue.Value.map(t => t.Media.Identifier)).toEqual(['5', '3', '2', '4']);
+        expect(manager.Queue.Value.at(-1).Manual).toBe(true);
+    });
+
+    it('does not reserve a shared destination for a deferred candidate', async () => {
+        const { manager, scheduler } = await fixture();
+        const first = chapter('1');
+        const other = new Chapter(null, manga, 'alternative', first.Title);
+        scheduler.MarkFailed(downloadKey(first));
+        const { auto } = scanFixture(manager, [first, other]);
+        expect(await auto.Run('all')).toMatchObject({ accepted: 1, skipped: { 'not due': 1 } });
+        expect(manager.Queue.Value[0].Media).toBe(other);
+    });
+
+    it('keeps labels separate from titles and only demotes standalone Japanese evidence', async () => {
+        const parent = new Manga(null, plugin, 'series', 'Series');
+        const item = parent.CreateEntry('1', '有料の恋').WithMetadata({ label: '待てば無料', statusLabel: 'FREE', token: 'secret', url: 'https://example.com' });
+        expect(item.Row.text).toBe('有料の恋 待てば無料 FREE');
+        expect(chapterDisplay(item).subtitle).toBe('待てば無料 FREE');
+        expect(indicator(item)).toBeUndefined();
+        item.WithMetadata({ label: 'ログインして読む' });
+        expect(item.Title).toBe('有料の恋');
+        expect(chapterDisplay(item).badge).toBe('要ログイン');
+        expect(indicator(item, { disabled: ['ログインして読む'] })).toBeUndefined();
+        item.WithMetadata({ badge: '🔒' });
+        expect(indicator(item)?.access).toBe('restricted');
+        item.WithMetadata({ badge: '有料' }, 'viewable');
+        expect(indicator(item, { ignore: ['有料'] })).toBeUndefined();
+        item.WithMetadata({ badge: '無料' }, 'paid');
+        expect(chapterDisplay(item).badge).toBe('有料');
+        expect(validRules({ ignore: [''] })).toBe(false);
+        expect(validRules({ ignore: ['先読み'] })).toBe(true);
+    });
+
+    it('persists site rules and queue evidence, counts each label once per chapter and respects disabled rules', async () => {
+        const { manager, db } = await fixture();
+        const item = chapter('1').WithMetadata({ badge: '先読み', label: '先読み' });
+        const second = chapter('2').WithMetadata({ badge: '先読み' });
+        expect(inspectIndicators([item, second], {})[0]).toMatchObject({ label: '先読み', count: 2, examples: ['Series · Chapter 1', 'Series · Chapter 2'] });
+        await manager.EnqueueWithOptions([item]);
+        manager.Policy.Site('other').indicators = { ignore: ['先読み'] };
+        expect(manager.Restriction(item)).toBeUndefined();
+        manager.Policy.Site('site').indicators = { ignore: ['先読み'] };
+        await manager.Policy.Save();
+        const restored = (await fixture(db)).manager;
+        await restored.Restore({ WebsitePlugins: [plugin] } as unknown as PluginController);
+        const pending = restored.Queue.Value[0].Media as Chapter;
+        expect(restored.Restriction(pending)).toBe('restricted');
+        restored.Policy.Site('site').indicators.disabled = ['先読み'];
+        expect(restored.Restriction(pending)).toBeUndefined();
+        await restored.RefreshChapters([chapter('1').WithMetadata({ badge: '公開終了' })]);
+        expect(restored.Restriction(pending)).toBe('removed');
+        await restored.RefreshChapters([chapter('1')]);
+        expect(restored.Restriction(pending)).toBeUndefined();
+    });
+
+    it('keeps a queued restriction across parser updates until refreshed', async () => {
+        const { manager, db } = await fixture();
+        const source = Object.create(plugin) as MangaPlugin;
+        source.ParserRevision = 'original';
+        const series = new Manga(null, source, 'series', 'Series');
+        await manager.EnqueueWithOptions([series.CreateEntry('1', 'First')]);
+        await manager.RefreshChapters([series.CreateEntry('1', 'First').WithMetadata({}, 'paid')]);
+        source.ParserRevision = 'changed';
+        const restored = (await fixture(db)).manager;
+        await restored.Restore({ WebsitePlugins: [source] } as unknown as PluginController);
+        const pending = restored.Queue.Value[0].Media as Chapter;
+        expect(restored.Restriction(pending)).toBe('paid');
+        await restored.RefreshChapters([series.CreateEntry('1', 'First').WithMetadata({}, 'viewable')]);
+        expect(restored.Restriction(pending)).toBeUndefined();
+    });
+
+    it('rechecks disappearing indicators without clearing other cooldowns or review holds', async () => {
+        const { manager, scheduler } = await fixture();
+        const entries = [chapter('1'), chapter('2'), chapter('3')];
+        for (const [index, item] of entries.entries()) {
+            if (index) scheduler.MarkFailed(downloadKey(item), 7, failureRecord(item, 'server', manager.Policy, index === 1 ? 1 : 5));
+            item.WithMetadata({ badge: '有料' });
+        }
+        const { auto } = scanFixture(manager, entries);
+        expect((await auto.Run('all')).skipped).toEqual({ paid: 3 });
+        expect(manager.FailureIndicator(manager.Failures[0].failure)?.label).toBe('有料');
+        entries.forEach(item => item.WithMetadata({ badge: '無料' }));
+        expect(await auto.Run('all')).toMatchObject({ accepted: 1, skipped: { 'not due': 1, 'Needs review': 1 } });
+        expect(manager.FailureIndicator(manager.Failures[0].failure)).toBeUndefined();
+    });
 
     it('refreshes affected parser failures once, preserving holds and unrelated cooldowns across restarts', async () => {
         const { manager, scheduler, db } = await fixture();

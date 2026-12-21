@@ -56,7 +56,7 @@ export default class extends DecoratableMangaScraper {
         const nodes = [...dom.querySelectorAll<HTMLAnchorElement>('a[id].parent')];
         return nodes.map(node => {
             const chapterid = new URL(node.href, this.URI).searchParams.get('story_id') ?? node.href.match(/dialog\('(\d+)'\)/).at(1);
-            return new Chapter(this, manga, chapterid, node.querySelector('div.episode_name').textContent.trim());
+            return new Chapter(this, manga, chapterid, node.querySelector('div.episode_name').textContent.trim()).WithRow(node);
         }).reverse();
     }
 

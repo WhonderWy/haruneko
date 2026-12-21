@@ -99,9 +99,10 @@ export default class extends DecoratableMangaScraper {
             for (let run = true; run;) {
                 const endpoint = [`./${type}/paginatedList?sort=1&limit=100&titleId=${manga.Identifier}&isWebOnly=0`, cursor ? `&cursor=${cursor}` : ''].join('');
                 const { data, resultCode, nextCursor: next } = await this.FetchAPI<APIMedias>(endpoint);
-                const chapters = resultCode === 1 && data?.length > 0 ? data.map(({ name, subName, stories, id, dataType }) => {
+                const chapters = resultCode === 1 && data?.length > 0 ? data.map(entry => {
+                    const { name, subName, stories, id, dataType } = entry;
                     const title = [name, subName ?? stories].filter(item => item).join(' - ');
-                    return new Chapter(this, manga, JSON.stringify({ id, type: dataType }), title);
+                    return new Chapter(this, manga, JSON.stringify({ id, type: dataType }), title).WithMetadata(entry);
                 }) : [];
                 next ? cursor = next : run = false;
                 yield* chapters;

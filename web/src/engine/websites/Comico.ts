@@ -99,8 +99,8 @@ export default class extends DecoratableMangaScraper {
 
     public override async FetchManga(provider: MangaPlugin, url: string): Promise<Manga> {
         const id = new URL(url).pathname;
-        const { volume: { content: volumeContent }, episode: { content: episodeContent } } = await this.FetchPOST<APIChapters>(id, 'ja-JP');
-        return new Manga(this, provider, JSON.stringify({ id, lang: 'ja-JP' }), (volumeContent ?? episodeContent).name);
+        const { volume, episode } = await this.FetchPOST<APIChapters>(id, 'ja-JP');
+        return new Manga(this, provider, JSON.stringify({ id, lang: 'ja-JP' }), (volume?.content ?? episode?.content).name);
     }
 
     public override async FetchMangas(provider: MangaPlugin): Promise<Manga[]> {
@@ -119,15 +119,13 @@ export default class extends DecoratableMangaScraper {
 
     public override async FetchChapters(manga: Manga): Promise<Chapter[]> {
         const { id, lang }: MangaID = JSON.parse(manga.Identifier);
-        const { volume: { content: volumeContent }, episode: { content: episodeContent } } = await this.FetchPOST<APIChapters>(id, lang);
-        return (episodeContent ?? volumeContent).chapters
-            .filter(({ id, activity: { rented, unlocked }, salesConfig: { free }, hasTrial }) => {
-                const available = rented || unlocked || free || hasTrial;
-                manga.ChapterAccess.set(`${id}`, available ? 'viewable' : 'paid');
-                return available;
-            })
-            .map(({ id, name }) => new Chapter(this, manga, `${id}`, name))
-            .reverse();
+        const { volume, episode } = await this.FetchPOST<APIChapters>(id, lang);
+        return (episode?.content ?? volume?.content).chapters.map(entry => {
+            const { id, name, activity, salesConfig, hasTrial } = entry;
+            const flags = [activity?.rented, activity?.unlocked, salesConfig?.free, hasTrial];
+            const access = flags.includes(true) ? 'viewable' : flags.every(value => value === false) ? 'paid' : undefined;
+            return new Chapter(this, manga, `${id}`, name).WithMetadata({ ...entry, free: salesConfig?.free }, access);
+        }).reverse();
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page[]> {

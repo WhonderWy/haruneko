@@ -19,7 +19,7 @@ export default class extends DecoratableMangaScraper {
 
     public override async FetchChapters(manga: Manga): Promise<Chapter[]> {
         const doc = await FetchHTML(new Request(new URL(`${manga.Identifier}?order=desc`, this.URI)));
-        const chapters = [...doc.querySelectorAll<HTMLAnchorElement>('div.sr_compact a.tagshow')].map(anchor => new Chapter(this, manga, anchor.pathname, anchor.textContent.trim()));
+        const chapters = [...doc.querySelectorAll<HTMLAnchorElement>('div.sr_compact a.tagshow')].map(anchor => new Chapter(this, manga, anchor.pathname, anchor.textContent.trim()).WithRow(anchor));
         return chapters.length > 0 ? chapters : [new Chapter(this, manga, manga.Identifier, manga.Title)];
     }
 

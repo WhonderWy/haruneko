@@ -34,6 +34,9 @@ type APIChaptersHTML = {
 type APIChapterV2 = {
     title: string;
     viewer_uri: string;
+    is_public?: boolean;
+    has_purchased?: boolean;
+    is_readable?: boolean;
 };
 
 export type PageParams = {
@@ -127,7 +130,7 @@ async function AjaxFetchEntriesFromHTML(this: MangaScraper, manga: Manga, endpoi
         const nodes = new DOMParser().parseFromString(html, 'text/html').querySelectorAll<HTMLAnchorElement>(queryChapters).values();
         for (const chapterNode of nodes) {
             const { id, title } = extractor(chapterNode);
-            chaptersList.push(new Chapter(this, manga, id, title.replace(manga.Title, '').trim() || title));
+            chaptersList.push(new Chapter(this, manga, id, title.replace(manga.Title, '').trim() || title).WithRow(chapterNode));
         }
         endpoint = nextUrl;
     };
@@ -161,7 +164,8 @@ export async function FetchChaptersMultiPageAJAXV2(this: MangaScraper, manga: Ma
 
     categories = categories.length ? categories : ['volume', 'episode'];
     for (const type of categories) {
-        for (let offset = 0, run = true; run;) {
+        const nextPage = Common.chapterPageGuard();
+        for (let offset = 0; ;) {
             const url = new URL(`./api/viewer/pagination_readable_products`, this.URI);
             url.search = new URLSearchParams({
                 aggregate_id: aggregateId,
@@ -171,9 +175,16 @@ export async function FetchChaptersMultiPageAJAXV2(this: MangaScraper, manga: Ma
             }).toString();
 
             const data = await FetchJSON<APIChapterV2[]>(new Request(url));
-            const chapters = data.map(({ viewer_uri: uri, title }) => new Chapter(this, manga, new URL(uri).pathname, title.replace(manga.Title, '').trim() || title));
-            chapters.length > 0 ? chapterList.push(...chapters) : run = false;
-            offset += chapters.length;
+            if (!nextPage(data.map(item => item.viewer_uri || item.title))) break;
+            offset += data.length;
+            for (const item of data) {
+                const available = item.is_readable ?? (item.has_purchased === true || item.is_public === true ? true
+                    : item.has_purchased === false && item.is_public === false ? false : undefined);
+                const access = available === undefined ? undefined : available ? 'viewable' : 'restricted';
+                const id = item.viewer_uri ? new URL(item.viewer_uri, this.URI).pathname : `unlisted:${type}:${item.title}`;
+                chapterList.push(new Chapter(this, manga, id, item.title.replace(manga.Title, '').trim() || item.title)
+                    .WithMetadata(item, item.viewer_uri ? access : 'restricted'));
+            }
         }
     }
     return chapterList;
@@ -191,6 +202,7 @@ export async function FetchChaptersMultiPageAJAXV2(this: MangaScraper, manga: Ma
  * @param query - A CSS query to locate the JSON from which the page information shall be extracted
  */
 async function FetchPagesSinglePageJSON(this: MangaScraper, chapter: Chapter, query = queryEpisodeJSON): Promise<Page<PageParams>[]> {
+    if (chapter.Identifier.startsWith('unlisted:')) throw new Exception(R.Plugin_Common_Chapter_UnavailableError);
     const request = new Request(new URL(chapter.Identifier, this.URI));
     const [dataElement] = await FetchCSS(request, query);
     const { readableProduct: { isPublic, hasPurchased, pageStructure } } = <ChapterJSON>JSON.parse(dataElement.dataset.value);

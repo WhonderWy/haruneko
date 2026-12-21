@@ -65,7 +65,7 @@ export default class extends DecoratableMangaScraper {
         const { chapters: { earlyChapters, latestChapters, omittedMiddleChapters } } = await FetchNextJS<HydratedChapters>(new Request(new URL(manga.Identifier, this.URI)), data => 'chapters' in data);
         return [ earlyChapters, omittedMiddleChapters, latestChapters ].reduce((accumulator: Chapter[], chapters) => [
             ...accumulator,
-            ...chapters.map(({ id, title }) => new Chapter(this, manga, '/chapter/' + id, title))
+            ...chapters.map(entry => new Chapter(this, manga, '/chapter/' + entry.id, entry.title).WithMetadata(entry))
         ], []);
     }
 

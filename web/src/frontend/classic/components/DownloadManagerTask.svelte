@@ -8,6 +8,8 @@
 
     import type { DownloadTask } from '../../../engine/DownloadTask';
     import { Status } from '../../../engine/DownloadTask';
+    import { Chapter } from '../../../engine/providers/MangaPlugin';
+    import { accessLabels } from '../../../engine/ChapterIndicators';
 
     interface Props {
         job: DownloadTask;
@@ -17,6 +19,19 @@
     let { job, taskerror = $bindable(), onUpdate }: Props  = $props();
     let status = $state(Status.Queued);
     let progress = $state(0);
+    let restriction = $state('');
+    $effect(() => {
+        if (status !== Status.Queued || !(job.Media instanceof Chapter)) return;
+        const chapter = job.Media;
+        const manager = HakuNeko.DownloadManager;
+        const refresh = () => {
+            const access = !job.Manual && manager.Restriction(chapter);
+            restriction = access ? accessLabels[access] : '';
+        };
+        refresh();
+        manager.Policy.Changed.Subscribe(refresh);
+        return () => manager.Policy.Changed.Unsubscribe(refresh);
+    });
 
 
     async function OnJobChangedCallback(
@@ -67,6 +82,7 @@
             {#snippet labelChildren()}
                 <div class="label">
                     {job.Media.Title} · {status}
+                    {#if status === Status.Queued && restriction} · Waiting for access: {restriction}{/if}
                     {#if status === Status.Failed && job.Errors.Value.length > 0}
                         <Button
                             kind="danger-ghost"

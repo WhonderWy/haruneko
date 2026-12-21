@@ -1,11 +1,12 @@
 import { WebsiteResourceKey as R } from '../../../i18n/ILocale';
 import { Exception, InternalError } from '../../Error';
 import { Fetch, FetchCSS, FetchWindowScript } from '../../platform/FetchProvider';
-import { type MangaScraper, type DecoratableMangaScraper, type MangaPlugin, Manga, Chapter, Page } from '../../providers/MangaPlugin';
+import { type MangaScraper, type DecoratableMangaScraper, type MangaPlugin, Manga, Chapter, type ChapterAccess, Page } from '../../providers/MangaPlugin';
 import type { MediaChild, MediaContainer } from '../../providers/MediaPlugin';
 import type { Priority } from '../../taskpool/TaskPool';
 import DeProxify from '../../transformers/ImageLinkDeProxifier';
 import { Delay } from '../../BackgroundTimers';
+import { readChapterRows } from '../../ChapterIndicators';
 import '../../RegExpSafe';
 
 export function ThrowOnUnsupportedDecoratorContext(context: ClassDecoratorContext) {
@@ -73,7 +74,7 @@ export function PatternLinkGenerator<T extends MediaContainer<MediaChild>>(endpo
  * @param element - ...
  * @param uri - ...
  */
-type InfoExtractor<E extends HTMLElement> = (this: MangaScraper, element: E, uri: URL) => { id: string, title: string; };
+type InfoExtractor<E extends HTMLElement> = (this: MangaScraper, element: E, uri: URL) => { id: string, title: string; access?: ChapterAccess };
 
 type WebsiteInfoExtractorOptions = {
     /**
@@ -336,6 +337,19 @@ export function MangasMultiPageCSS<E extends HTMLElement>(query: string, generat
  ******** Chapter List Extraction Methods ********
  *************************************************/
 
+// Some APIs ignore an unsupported offset and keep returning the same page.
+// A partial list must not become the basis for a complete failure assessment.
+export function chapterPageGuard() {
+    const seen = new Set<string>();
+    return (ids: readonly (string | number)[]) => {
+        if (!ids.length) return false;
+        const key = JSON.stringify(ids);
+        if (seen.has(key)) throw new Error('Repeated chapter page');
+        seen.add(key);
+        return true;
+    };
+}
+
 /**
 * An extension method for extracting all chapters for the given {@link manga} using the given CSS {@link query}.
 * @param this - A reference to the {@link MangaScraper} instance which will be used as context for this method
@@ -356,9 +370,14 @@ export async function FetchChaptersSinglePageCSS<E extends HTMLElement>(this: Ma
     });
     const data = await FetchCSS<E>(request, query);
     if (reverseOrder) data.reverse();
-    return data.map(element => {
-        const { id, title } = extract.call(this, element, uri);
-        return new Chapter(this, manga, id, title.replace(manga.Title, '').trim() || manga.Title);
+    // Extractors can remove badges while cleaning the title.
+    const rows = readChapterRows(data);
+    return data.map((element, index) => {
+        const { id, title, access } = extract.call(this, element, uri);
+        if (access) manga.SetChapterAccess(id, access);
+        const chapter = new Chapter(this, manga, id, title.replace(manga.Title, '').trim() || manga.Title);
+        chapter.Row = rows[index];
+        return chapter;
     }).distinct();
 }
 
@@ -452,7 +471,7 @@ export async function FetchChaptersSinglePageJS(this: MangaScraper, manga: Manga
     // NOTE: The Array prototype of `data` comes from a different window context and therefore is missing prototype extensions made for Array in this window context
     //       => Spread `data` into a new Array
     return [...data].map(entry => {
-        return new Chapter(this, manga, entry.id, entry.title.replace(manga.Title, '').trim() || manga.Title);
+        return new Chapter(this, manga, entry.id, entry.title.replace(manga.Title, '').trim() || manga.Title).WithMetadata(entry);
     }).distinct();
 }
 

@@ -119,11 +119,12 @@ export default class extends DecoratableMangaScraper {
         switch (mediaType) {
             case 'chapter': {
                 const { chapterList: { chapterList } } = await FetchProto<WebChapterListForViewerResponse>(new Request(url), protoTypes, 'MangaOneJp.WebChapterListForViewerResponse');
-                return chapterList.map(({ chapterId, chapterName, description }) => new Chapter(this, manga, JSON.stringify({ id: chapterId, type: 'chapter' }), [chapterName, description].joinTitleSegments()));
+                return chapterList.map(entry => new Chapter(this, manga, JSON.stringify({ id: entry.chapterId, type: 'chapter' }),
+                    [entry.chapterName, entry.description].joinTitleSegments()).WithMetadata(entry));
             }
             case 'volume': {
                 const { volumeList: { volumeList } } = await FetchProto<WebChapterListForViewerResponse>(new Request(url), protoTypes, 'MangaOneJp.WebChapterListForViewerResponse');
-                return (volumeList ?? []).map(({ volume: { id, name } }) => new Chapter(this, manga, JSON.stringify({ id, type: 'volume' }), name));
+                return (volumeList ?? []).map(({ volume }) => new Chapter(this, manga, JSON.stringify({ id: volume.id, type: 'volume' }), volume.name).WithMetadata(volume));
             }
             default: return [];
         }
