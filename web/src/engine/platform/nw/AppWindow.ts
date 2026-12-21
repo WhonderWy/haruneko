@@ -25,9 +25,11 @@ export default class implements IAppWindow {
         if(this.nwSplash) {
             return;
         }
-        this.nwSplash = await new Promise<NWJS_Helpers.win>(resolve => {
+        this.nwSplash = await new Promise<NWJS_Helpers.win>((resolve, reject) => {
             nw.Window.open(this.splashURL, this.nwSplashOptions, (popup: NWJS_Helpers.win) => {
+                if (!popup) return reject(new Error('Could not open the splash window'));
                 popup.on('closed', () => {
+                    this.nwSplash = undefined;
                     this.nwWindow.show();
                     this.nwWindow.focus();
                 });
@@ -44,9 +46,11 @@ export default class implements IAppWindow {
     }
 
     public async HideSplash() {
-        await this.InitializeSplash();
-        this.nwSplash.close(true);
-        this.nwWindow.show();
+        try {
+            this.nwSplash?.close(true);
+        } finally {
+            this.nwWindow.show();
+        }
     }
 
     public get HasControls() {
