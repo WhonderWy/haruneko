@@ -10,101 +10,45 @@
     import CloudDownload from 'carbon-icons-svelte/lib/CloudDownload.svelte';
     import RetryFailed from 'carbon-icons-svelte/lib/RetryFailed.svelte';
     import TrashCan from 'carbon-icons-svelte/lib/TrashCan.svelte';
-    import { DownloadTask, Status } from '../../../engine/DownloadTask';
+    import { Status } from '../../../engine/DownloadTask';
+    import { DownloadQueue } from '../stores/DownloadQueue.svelte';
     import DownloadManager from './DownloadManager.svelte';
 
-    let previousTasks = new Set<DownloadTask>();
-    let currentDownload: DownloadTask;
-    let completed = 0;
-    let failed = 0;
-    let processing = 0;
-    let outstanding = 0;
-    let progress: number;
-    let status: Status;
-    let isModalOpen = false;
-    let downloadTasks: DownloadTask[] = HakuNeko.DownloadManager.Queue.Value;
-
-    function refreshCounts() {
-        outstanding = downloadTasks.filter(job => [Status.Queued, Status.Downloading, Status.Processing].includes(job.Status.Value)).length;
-        completed = downloadTasks.filter(
-            (job) => job.Status.Value === Status.Completed,
-        ).length;
-        failed = downloadTasks.filter(
-            (job) => job.Status.Value === Status.Failed,
-        ).length;
-        processing = downloadTasks.filter((job) =>
-            [Status.Downloading, Status.Processing].includes(job.Status.Value),
-        ).length;
-    }
-
-    function refreshProgress() {
-        status = currentDownload.Status.Value;
-        switch (status) {
-            case Status.Downloading:
-                progress = currentDownload.Progress.Value;
-                break;
-            case Status.Completed:
-                progress = 1;
-                break;
-            case Status.Processing:
-                progress = 1;
-                break;
-            default:
-                progress = 0;
-                break;
-        }
-    }
-
-    function queueChanged(tasks: DownloadTask[]) {
-        const current = new Set(tasks);
-        for (const job of previousTasks) if (!current.has(job)) job.Status.Unsubscribe(refreshStatus);
-        for (const job of current) if (!previousTasks.has(job)) job.Status.Subscribe(refreshStatus);
-        previousTasks = current;
-        downloadTasks = tasks;
-        refreshStatus();
-    }
-    HakuNeko.DownloadManager.Queue.Subscribe(queueChanged);
-    queueChanged(downloadTasks);
-
-    async function refreshStatus() {
-        const nowDownloading = downloadTasks.find((job) =>
-            [Status.Downloading, Status.Processing].includes(job.Status.Value),
-        );
-        if (nowDownloading !== currentDownload) {
-            currentDownload?.Status.Unsubscribe(refreshProgress);
-            currentDownload?.Progress.Unsubscribe(refreshProgress);
-            currentDownload = nowDownloading;
-            currentDownload?.Progress.Subscribe(refreshProgress);
-            currentDownload?.Status.Subscribe(refreshProgress);
-            if (currentDownload) refreshProgress();
-        }
-        refreshCounts();
-    }
-
-    onDestroy(() => {
-        HakuNeko.DownloadManager.Queue.Unsubscribe(queueChanged);
-        currentDownload?.Progress.Unsubscribe(refreshProgress);
-        currentDownload?.Status.Unsubscribe(refreshProgress);
-        downloadTasks.forEach((job) => job.Status.Unsubscribe(refreshStatus));
+    const manager = HakuNeko.DownloadManager;
+    const queue = new DownloadQueue();
+    onDestroy(() => queue.Destroy());
+    const currentDownload = $derived(queue.current);
+    const { completed, failed, queued, downloading, processing } = $derived(queue.counts);
+    const active = $derived(downloading + processing);
+    let progress = $state(0);
+    let isModalOpen = $state(false);
+    $effect(() => {
+        const job = currentDownload;
+        if (!job) return;
+        let frame: number;
+        const refresh = () => {
+            progress = job.Status.Value === Status.Processing ? 1 : job.Progress.Value;
+            frame = undefined;
+        };
+        const schedule = () => frame ??= requestAnimationFrame(refresh);
+        refresh();
+        job.Progress.Subscribe(schedule);
+        job.Status.Subscribe(schedule);
+        return () => {
+            cancelAnimationFrame(frame);
+            job.Progress.Unsubscribe(schedule);
+            job.Status.Unsubscribe(schedule);
+        };
     });
 
-    const statusmap: Record<Status, 'active' | 'finished' | 'error'> = {
-        [Status.Paused]: 'active',
-        [Status.Queued]: 'active',
-        [Status.Downloading]: 'active',
-        [Status.Processing]: 'active',
-        [Status.Completed]: 'finished',
-        [Status.Failed]: 'error',
-    };
-
     async function clearTasks() {
-        await window.HakuNeko.DownloadManager.Dequeue(...downloadTasks);
-        refreshStatus();
+        if (queue.total && confirm('Delete all tasks and discard their unfinished pages?')) {
+            await manager.Dequeue(...manager.Queue.Value);
+        }
     }
 
     async function deleteTasks(status: Status) {
-        await window.HakuNeko.DownloadManager.Dequeue(...downloadTasks.filter(task => task.Status.Value === status));
-        refreshStatus();
+        await manager.Dequeue(...manager.Queue.Value.filter(task => task.Status.Value === status));
     }
 
     function retryTasks() {
@@ -115,7 +59,7 @@
 
 {#if isModalOpen}
     <Modal bind:open={isModalOpen} size="lg" passiveModal hasScrollingContent
-        ><DownloadManager />
+        ><DownloadManager {queue} />
         <div slot="heading">
             Download Tasks
             <Button
@@ -146,47 +90,47 @@
         <div class="label">
             <CloudDownload size={32}></CloudDownload>
             <div class="count">
-                Downloads ({outstanding})
+                Downloads ({queued + active})
             </div>
         </div>
         <div class="downloads">
-            {#if downloadTasks.length > 0}
+            {#if queue.total > 0}
                 <div class="progress">
                     {#if currentDownload}
                         <ProgressBar
                             value={progress * 100}
-                            status={statusmap[status]}
+                            status="active"
                             labelText="[{currentDownload.Media.Parent
                                 .Title}] {currentDownload.Media.Title}"
                         ></ProgressBar>
                     {:else}
-                        <ProgressBar size="sm" value={100 * completed / downloadTasks.length} labelText="{completed} completed · {failed} failed"
+                        <ProgressBar size="sm" value={100 * completed / queue.total} labelText="{completed} completed · {failed} failed"
                         ></ProgressBar>
                     {/if}
                 </div>
                 <div class="total">
                     <div
                         class="bar val-processing"
-                        style:flex-basis="{(processing / downloadTasks.length) *
+                        style:flex-basis="{(active / queue.total) *
                             100}%"
                     ></div>
                     <div
                         class="bar val-completed"
-                        style:flex-basis="{(completed / downloadTasks.length) *
+                        style:flex-basis="{(completed / queue.total) *
                             100}%"
                     ></div>
                     <div
                         class="bar val-failed"
-                        style:flex-basis="{(failed / downloadTasks.length) *
+                        style:flex-basis="{(failed / queue.total) *
                             100}%"
                     ></div>
                     <div
                         class="bar val-pending"
-                        style:flex-basis="{((downloadTasks.length -
+                        style:flex-basis="{((queue.total -
                             completed -
                             failed -
-                            processing) /
-                            downloadTasks.length) *
+                            active) /
+                            queue.total) *
                             100}%"
                     ></div>
                 </div>

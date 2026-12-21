@@ -64,7 +64,7 @@ export type WebsitePolicy = {
     manual?: boolean; paused?: boolean; cooldown?: number; parallel?: number; sequential?: boolean;
     limitedUntil?: number; list?: Health; media?: Health;
 };
-export type HistoryItem = { time: number; site: string; series: string; chapter: string; result: string; detail?: string };
+export type HistoryItem = { time: number; site: string; series: string; chapter: string; result: string; detail?: string; url?: string };
 export const defaults = {
     parallel: 1, kib: 0, reserve: 0, start: 0, end: 0, threshold: 3, recoveryHours: 24,
     paused: false, retentionDays: 0, unavailableAfter: 3, reviewAfter: 5

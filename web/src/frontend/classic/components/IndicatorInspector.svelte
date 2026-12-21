@@ -3,7 +3,8 @@
     import type { Bookmark } from '../../../engine/providers/Bookmark';
     import { indicator, inspectIndicators, normalizeLabel, validRules, type IndicatorRules } from '../../../engine/ChapterIndicators';
 
-    let { bookmarks }: { bookmarks: readonly Bookmark[] } = $props();
+    let { bookmarks, active }: { bookmarks: readonly Bookmark[]; active: boolean } = $props();
+    let open = $state(true);
     const manager = HakuNeko.DownloadManager;
     const policy = manager.Policy;
     const sites = $derived(Map.groupBy(bookmarks.filter(b => !b.IsOrphaned), b => b.Parent.Identifier));
@@ -14,6 +15,10 @@
     let message = $state('');
     let chapters = $state.raw<Chapter[]>([]);
     $effect(() => {
+        if (!active || !open || !site) {
+            chapters = [];
+            return;
+        }
         const lists = (sites.get(site) ?? []).map(bookmark => bookmark.Entries);
         const refresh = () => chapters = lists.flatMap(list => list.Value.filter((item): item is Chapter => item instanceof Chapter));
         refresh();
@@ -27,6 +32,7 @@
     const preview = $derived.by(() => {
         const skipped: string[] = [];
         const restored: string[] = [];
+        if (draft === saved) return { skipped, restored };
         for (const chapter of chapters) {
             const before = indicator(chapter, saved);
             const after = indicator(chapter, draft);
@@ -65,8 +71,10 @@
     }
 </script>
 
-<details>
+{#if active}
+<details bind:open>
     <summary>Indicator Inspector</summary>
+    {#if open}
     <p>Run Check for updates to load bookmarked chapters. Japanese status labels can exclude chapters from batches. Explicit website access takes priority.</p>
     <label>Website
         <select id="indicator-site" value={site} onchange={event => select(event.currentTarget.value)}>
@@ -105,7 +113,9 @@
         <button onclick={() => select(site)}>Discard changes</button>
         <p role="status">{message}</p>
     {/if}
+    {/if}
 </details>
+{/if}
 
 <style>
     details { border-bottom: 1px solid var(--cds-border-subtle, #888); padding: .5rem 0; font-size: .875rem; }

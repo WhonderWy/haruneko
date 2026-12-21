@@ -1,5 +1,5 @@
 import { DownloadTask, Status } from './DownloadTask';
-import { indicator, type ChapterRow, matchRow } from './ChapterIndicators';
+import { chapterPageUrl, indicator, rowSignature, type ChapterRow, matchRow } from './ChapterIndicators';
 import { DownloadPages } from './DownloadPages';
 import { classify, Day, DownloadPolicy, inWindow, seriesKey } from './DownloadPolicy';
 import { assess, failureRecord, isRestricted, recordOutcome, type Assessment, type Failure } from './DownloadRecovery';
@@ -51,6 +51,10 @@ export class DownloadManager {
     private writing = Promise.resolve();
     private waiting = false;
     private missing: SavedTask[] = [];
+    // Inferred access from identical row signatures (see rowSignature).
+    // In-memory only, keyed by website and parser revision: never written to
+    // Policy, so it cannot affect suspension, holds or backups.
+    private readonly inferred = new Map<string, { access: ChapterAccess; source: string; revision?: string }>();
     public FreeBytes?: number;
     public CheckSpace?: () => Promise<number>;
     public AfterDownload?: (chapter: Chapter) => Promise<string>;
@@ -228,7 +232,42 @@ export class DownloadManager {
 
     public Restriction(chapter: Chapter) {
         if (isRestricted(chapter.Access)) return chapter.Access;
-        return indicator(chapter, this.Policy.sites[chapter.Parent.Parent.Identifier]?.indicators)?.access;
+        const match = indicator(chapter, this.Policy.sites[chapter.Parent.Parent.Identifier]?.indicators);
+        if (match) return match.access;
+        return this.Inferred(chapter)?.access;
+    }
+
+    public Inferred(chapter: Chapter) {
+        if (chapter.Parent.ChapterAccess.has(chapter.Identifier)) return;
+        const signature = rowSignature(chapter);
+        if (!signature) return;
+        const entry = this.inferred.get(`${chapter.Parent.Parent.Identifier}::${signature}`);
+        if (!entry) return;
+        const revision = chapter.Parent.Parent.ParserRevision;
+        if (entry.revision && revision && entry.revision !== revision) return;
+        return entry;
+    }
+
+    private LearnInferred(chapter: Chapter, access: ChapterAccess, source = chapter.Identifier) {
+        if (!isRestricted(access)) return;
+        const signature = rowSignature(chapter);
+        if (!signature) return;
+        this.inferred.set(`${chapter.Parent.Parent.Identifier}::${signature}`,
+            { access, source, revision: chapter.Parent.Parent.ParserRevision });
+    }
+
+    // Explicit parser evidence in a freshly fetched list teaches signatures
+    // for other chapters in the same list that have no evidence of their own.
+    public LearnFromEntries(entries: readonly Chapter[]) {
+        for (const chapter of entries) {
+            const access = chapter.Parent.ChapterAccess.get(chapter.Identifier);
+            if (access) this.LearnInferred(chapter, access);
+        }
+    }
+
+    private ClearInferred(chapter: Chapter) {
+        const signature = rowSignature(chapter);
+        if (signature) this.inferred.delete(`${chapter.Parent.Parent.Identifier}::${signature}`);
     }
 
     // A refresh creates new Chapter instances. Pending tasks (including
@@ -260,6 +299,7 @@ export class DownloadManager {
         onSkip?: (media: Media, reason: string) => void;
     } = {}): Promise<QueueResult> {
         await Promise.all([this.Ready, this.scheduler?.Ready]);
+        if (options.entries) this.LearnFromEntries(options.entries);
         const manual = options.manualOverride ?? false;
         const result: QueueResult = { accepted: 0, skipped: {} };
         const tasks = this.queue.Value.slice();
@@ -457,10 +497,12 @@ export class DownloadManager {
                 await task.Pages?.Clear();
                 return;
             }
-            const info = { site, series: task.Media.Parent?.Title, chapter: task.Media.Title };
+            const info = { site, series: task.Media.Parent?.Title, chapter: task.Media.Title,
+                url: task.Media instanceof Chapter ? chapterPageUrl(task.Media) : undefined };
             if (task.Status.Value === Status.Paused && !this.pausedByUser.has(task)) {
                 task.Resume();
             } else if (task.Status.Value === Status.Completed) {
+                if (task.Media instanceof Chapter) this.ClearInferred(task.Media);
                 this.Policy.Success(site, 'media', probe);
                 let path = task.Media instanceof Chapter ? task.Media.OutputPath : '';
                 if (task.Media instanceof Chapter && this.AfterDownload) {
@@ -484,6 +526,12 @@ export class DownloadManager {
                     }
                 } else {
                     const chapter = task.Media instanceof Chapter ? task.Media : undefined;
+                    // An unknown chapter tried once teaches its signature when
+                    // the failure is an access result, not a source error.
+                    if (chapter && !chapter.Parent.ChapterAccess.has(chapter.Identifier)
+                        && ['paid', 'login required', 'region restricted', 'unreleased', 'removed'].includes(result)) {
+                        this.LearnInferred(chapter, result as ChapterAccess);
+                    }
                     const restricted = chapter && this.Restriction(chapter);
                     const incident = chapter && !restricted && recordOutcome(task.Assessment, chapter, result);
                     if (incident) this.Policy.Suspend(site, 'media', info.series, incident);

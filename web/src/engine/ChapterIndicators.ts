@@ -175,6 +175,34 @@ export function chapterDisplay(chapter: Chapter, rules?: IndicatorRules) {
     };
 }
 
+// Best-effort chapter page URL. Many parsers store a path in Identifier and
+// resolve it against the website base; opaque API ids are not guessed.
+export function pageUrl(base: URL | string, identifier: string): string | undefined {
+    if (!identifier || !/^\/?https?:|^[./]|[/]/.test(identifier)) return;
+    try { return new URL(identifier, base).href; } catch { return; }
+}
+
+export function chapterPageUrl(chapter: Chapter): string | undefined {
+    try { return pageUrl(chapter.Parent.Parent.URI, chapter.Identifier); } catch { return; }
+}
+
+// Signature for inferring access from other chapters: row text/labels with the
+// chapter name and number removed. Exact matches only; a bare title/number
+// yields no signature, so nothing is inferred from it.
+export function rowSignature(chapter: Chapter): string | undefined {
+    if (!chapter.Row) return;
+    const labels = [...new Set(chapter.Row.labels.map(normalizeLabel).filter(Boolean))].sort();
+    let residual = normalizeLabel(chapter.Row.text);
+    const title = normalizeLabel(chapter.Title);
+    if (title) residual = residual.replaceAll(title, ' ');
+    residual = residual
+        .replace(/第\s*\d+(?:\.\d+)?\s*話?/g, ' ')
+        .replace(/(?:\b(?:ch(?:apter)?\.?|episode|ep\.?)\s*|#|^\s*)(\d+(?:\.\d+)?)/gi, ' ')
+        .replace(/\s+/g, ' ').trim();
+    if (!labels.length && !residual) return;
+    return `${labels.join('␟')}|${residual}`;
+}
+
 export function inspectIndicators(chapters: readonly Chapter[], rules: IndicatorRules) {
     const counts = new Map<string, { count: number; examples: string[] }>();
     for (const chapter of chapters) {

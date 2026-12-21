@@ -10,11 +10,16 @@ oldest, newest, second oldest, second newest, and so on. For example, if only ch
 47, 64 and 98–100 qualify, the order is **1 → 100 → 2 → 99 → 3 → 98 → 47 → 64**.
 The chapter list and manual selections keep their usual order. Existing downloads, queued chapters,
 cooldowns, suspended sources and suspended series are skipped. **Stop scan** leaves queued jobs in place.
-Expand **Last Download ALL** in Downloads to see separate series and chapter totals.
-Choose a skip or failure reason to see the affected entries.
+Open **Downloads → Failures** and expand **Last Download ALL** to see separate series and chapter totals.
+Choose a skip or failure reason to see the affected entries. Skipped chapters that cannot be
+downloaded (paid, login required, region restricted, unreleased, removed, or matched by a
+website indicator) are recorded in History with their page URL; use **View log** to jump to the
+entry. Skips never count toward website suspension. **Check for updates** sits separately in the
+Downloads header: it refreshes chapter lists only and queues nothing.
 
-Open **Downloads** at the bottom of the window to pause the queue, retry failures or move a chapter
-to the front. Pausing keeps finished pages. Removing a job discards its temporary pages.
+Open **Downloads** at the bottom of the window. In **Queue**, expand a series to pause, retry,
+remove or move a chapter to the front. Large lists have **Previous** and **Next** controls.
+Pausing keeps finished pages. Removing a job discards its temporary pages.
 After a restart HaruNeko restores unfinished jobs and reuses saved pages when the page URLs and
 order match. If a website rotates its URLs, the chapter starts again. A single explicit retry
 can bypass a cooldown or batch suspension; rate limits and pause controls still apply.
@@ -26,10 +31,13 @@ to read the full text. These details are separate from the chapter title and fil
 Look for **有料** (paid), **要ログイン** (login required), **未公開** (unreleased),
 **公開終了** (no longer available) or **閲覧制限** (restricted). Restricted chapters remain
 visible but batch actions skip them, including repairs. **閲覧可否不明** means access is unknown.
-Unknown chapters can be tried on a first download. A free offer alone does not clear a retry hold.
+Unknown chapters can be tried on a first download. If that attempt shows the chapter is paid or
+otherwise restricted, other chapters with the same row text (ignoring chapter name and number)
+are skipped in later batch runs until a fresh list or a manual retry shows otherwise.
+A free offer alone does not clear a retry hold.
 
 1. In Classic, open **Downloads → Check for updates** to load your bookmarked series.
-2. Open **Indicator Inspector** and choose a website. Counts and examples come from loaded
+2. Open **Indicators → Indicator Inspector** and choose a website. Counts and examples come from loaded
    chapter lists. A chapter contributes once per label. A label can appear on an owned chapter,
    so its count can exceed the number of skips.
 3. Check a label to skip matches or uncheck it to disable the rule. Built-in Japanese rules
@@ -41,10 +49,13 @@ Unknown chapters can be tried on a first download. A free offer alone does not c
    manual pauses and retry holds.
 
 **Last Download ALL** and **Chapter failures** show the relevant text and matched rule where available.
+Each entry links to its History log entry and, where the page URL can be derived, to the chapter
+page. **Screenshot** captures the chapter link in its rendered page context on demand; the image
+is shown only in the detail view and is not saved.
 
 ## Schedule checks and downloads
 
-Under **Downloads → Schedule and limits**, enable automatic checks. Leave automatic downloading
+Under **Downloads → Settings & History → Schedule and limits**, enable automatic checks. Leave automatic downloading
 off to check without saving chapters. Automatic downloads consider only unviewed chapters.
 The app checks for overdue series at startup, on resume or reconnect, and hourly while online
 within the configured local-time window. Equal start and end hours allow all day; a window can cross midnight.
@@ -52,7 +63,7 @@ On desktops with a system tray, start the app with `HARUNEKO_TRAY=1` to keep it 
 you close the window. Use **Show HaruNeko** or **Quit** in the tray menu. A fully exited app
 needs an external scheduler to start it again.
 
-In **Series, sources and library**, choose a bookmark to set its interval:
+In **Library → Series, sources and library**, choose a bookmark to set its interval:
 
 - **Adaptive** starts with daily checks. An observed gap of at least 20 days between releases
   switches checks to every five days. After 90 days without changes, checks run every 14 days;
@@ -67,7 +78,7 @@ A successful refresh resets this delay. **Check for updates** can check sooner, 
 
 ## Review failures and retry downloads
 
-Expand **Chapter failures** to see the reason, qualifying failure count and next retry time or
+Open **Downloads → Failures → Chapter failures** to see the reason, qualifying failure count and next retry time or
 condition. Filter by **Unavailable** or **Needs review**, or use **Retry** for an individual chapter.
 The defaults under **Schedule and limits** work as follows:
 
@@ -85,8 +96,13 @@ The defaults under **Schedule and limits** work as follows:
   Chapter-list and media failures are tracked separately. After 24 hours one eligible operation
   tests the affected channel. A failed test can suspend it again. Queued work is preserved.
 
-Under **Website health and limits**, choose a website to pause all its tasks, suspend batch
-downloads, change chapter concurrency, set a retry cooldown or fetch one page at a time.
+**Downloads → Websites** opens with **Needs attention** selected. The tab count includes each
+affected website once, even when several states apply. Search by name, identifier or reason,
+or select **All websites** to manage a healthy or untested site. Click a column heading to sort.
+**Details** shows separate chapter-list and media health, recent incidents and controls to suspend
+batch downloads, change chapter concurrency, set a retry cooldown or fetch one page at a time.
+**Resume** clears a website pause. **Reactivate** clears a suspension. Neither clears a rate limit
+or resumes individually paused chapters. An eligible time is the earliest possible test, not a scheduled start.
 Expand **Website suspension log** for incident details. Manual suspensions remain until you
 reactivate the website. After a successful test, **Retry recovered websites** in **Chapter failures**
 retries eligible chapters from that outage while preserving other cooldowns and holds.
@@ -95,7 +111,7 @@ Bandwidth limits pace completed pages across downloads, so short bursts are poss
 
 ## Media Directory and desktop actions
 
-Downloads and scans use the folder selected in Settings. **Folder settings** in Downloads
+Downloads and scans use the folder selected in Settings. **Folder settings** in **Downloads → Library**
 opens the same picker. Changing it leaves existing files in place. If asked, grant read and
 write access again. HaruNeko verifies the desktop path with a temporary, randomly named file
 that it removes after the check. If automatic discovery fails, expand **Advanced: verify desktop path**

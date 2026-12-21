@@ -566,6 +566,37 @@ export abstract class FetchProvider {
      * @param delay - The time [ms] to wait after the window was fully loaded and before the {@link script} will be injected
      * @param timeout - The maximum time [ms] to wait for the result before a timeout error is thrown (excluding the {@link delay})
      */
+    // On-demand screenshot of a chapter link in its rendered page context.
+    // Best effort only: API-driven lists have no such node, and callers fall
+    // back to text evidence. The result is a data URL, kept in memory only.
+    public async FetchWindowScreenshot(request: Request, identifier: string, delay = 500, timeout = 60_000): Promise<string> {
+        await this.proxy?.EnsureReady();
+        const win = CreateRemoteBrowserWindow();
+        const destroy = async () => { try { await win.Close(); } catch { /* window already closed */ } };
+        const find = `(() => { const id = ${JSON.stringify(identifier)}; const link = [...document.querySelectorAll('a')].find(a => { const href = a.getAttribute('href') || ''; return href === id || href.endsWith(id) || href.includes(id); }); if (!link) return null; const row = link.closest('li, tr, [role="listitem"]') || link.parentElement || link; row.scrollIntoView({ block: 'center' }); const r = row.getBoundingClientRect(); return { x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: Math.min(r.width + 16, innerWidth), height: Math.min(r.height + 16, innerHeight) }; })()`;
+        return new Promise<string>((resolve, reject) => {
+            let cancellation = SetTimeout(async () => { await destroy(); reject(new Exception(R.FetchProvider_FetchWindow_TimeoutError)); }, timeout);
+            win.DOMReady.Subscribe(async () => {
+                try {
+                    ClearTimeout(await cancellation);
+                    await Delay(delay);
+                    const clip = await win.ExecuteScript<{ x: number; y: number; width: number; height: number } | null>(find);
+                    if (!clip) throw new Error('Chapter link not found on page');
+                    try { await win.SendDebugCommand('Page.enable'); } catch { /* already enabled */ }
+                    const shot = await win.SendDebugCommand<{ data: string }>('Page.captureScreenshot',
+                        { format: 'png', clip: { ...clip, scale: 1 }, captureBeyondViewport: false, fromSurface: true });
+                    await destroy();
+                    resolve(`data:image/png;base64,${shot.data}`);
+                } catch (error) {
+                    ClearTimeout(await cancellation);
+                    await destroy();
+                    reject(error);
+                }
+            });
+            win.Open(request, false, '');
+        });
+    }
+
     public async FetchWindowPreloadScript<T extends void | JSONElement>(request: Request, preload: string, script: string, delay = 0, timeout = 60_000): Promise<T> {
         await this.proxy?.EnsureReady();
 
