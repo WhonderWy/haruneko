@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { parserRevisions } from './parser-revisions.mjs';
+
+test('only affected parsers change when a shared decorator or parser changes', t => {
+    const root = mkdtempSync(join(tmpdir(), 'parser-'));
+    t.after(() => rmSync(root, { recursive: true }));
+    const write = (file, source) => writeFileSync(join(root, `${file}.ts`), source);
+    mkdirSync(join(root, '_mocks_'));
+    write('_mocks_/_index', '');
+    write('_index', ['A', 'B', 'C'].map(key => `export { default as ${key} } from './${key}';`).join('\n'));
+    write('A', "import './template';");
+    write('B', "import './decorator';");
+    write('C', 'export default class C {}');
+    write('template', "import './decorator';");
+    write('decorator', 'export const version = 1;');
+    const before = parserRevisions(root);
+    write('unrelated', 'export const build = 7;');
+    assert.deepEqual(parserRevisions(root), before);
+    write('decorator', 'export const version = 2;');
+    const after = parserRevisions(root);
+    assert.notEqual(after.A, before.A);
+    assert.notEqual(after.B, before.B);
+    assert.equal(after.C, before.C);
+    write('C', 'export default class C { version = 2; }');
+    assert.notEqual(parserRevisions(root).C, before.C);
+});

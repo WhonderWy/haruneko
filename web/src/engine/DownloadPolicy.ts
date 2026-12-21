@@ -18,12 +18,16 @@ export function classify(error: unknown, saving = false) {
     const text = `${name} ${message ?? error}`;
     if (name === 'AbortError') return 'cancelled';
     if (/quota|disk full|no space|ENOSPC/i.test(text)) return 'disk';
-    if (saving || /NotAllowedError|permission denied|NotFoundError/i.test(text)) return 'storage';
+    if (saving || /DownloadStorageError|NotAllowedError|permission denied|NotFoundError|Settings_Global_MediaDirectory/i.test(text)) return 'storage';
     if (globalThis.navigator?.onLine === false || /ERR_INTERNET_DISCONNECTED/i.test(text)) return 'offline';
     if (status === 429 || /too many requests|\b429\b/i.test(text)) return 'rate limit';
+    if (status === 402 || /paywall|purchase required|paid chapter/i.test(text)) return 'paid';
+    if (status === 451 || /region (?:locked|restricted)|geo.?blocked/i.test(text)) return 'region restricted';
+    if (/Plugin_Common_Chapter_UnavailableError|Fetch_CloudFlareChallenge|Fetch_VercelChallenge/.test(text)) return 'access unknown';
     if (status === 401 || status === 403 || /forbidden|login|sign in|unauthorized|\b40[13]\b/i.test(text)) return 'login required';
     if (status === 404 || /\b404\b/.test(text)) return 'unavailable';
     if (status >= 500 || /\b50\d\b/.test(text)) return 'server';
+    if (/No pages found|Plugin_Common_Chapter_InvalidError|missing selector|SyntaxError|Cannot read properties of (?:null|undefined)/i.test(text)) return 'parser';
     if (/invalid image/i.test(text)) return 'invalid image';
     return 'connector';
 }
@@ -47,8 +51,13 @@ export type SeriesPolicy = {
     cadence?: 'adaptive' | 'weekly' | 'monthly' | 'completed' | 'suspended' | 'custom';
     days?: number; checked?: number; changed?: number; latest?: string; monthly?: boolean;
     chapter?: string; page?: number; readAt?: number;
+    listFailures?: number; retryListAt?: number;
 };
-type Health = { failures?: number; reason?: string; success?: number; since?: number; until?: number };
+type Health = {
+    failures?: number; reason?: string; success?: number; since?: number; until?: number;
+    firstSeries?: string; multiple?: boolean; suspendedAt?: number; recovered?: number;
+};
+type Channel = 'list' | 'media';
 export type WebsitePolicy = {
     manual?: boolean; paused?: boolean; cooldown?: number; parallel?: number; sequential?: boolean;
     limitedUntil?: number; list?: Health; media?: Health;
@@ -56,7 +65,7 @@ export type WebsitePolicy = {
 export type HistoryItem = { time: number; site: string; series: string; chapter: string; result: string; detail?: string };
 export const defaults = {
     parallel: 1, kib: 0, reserve: 0, start: 0, end: 0, threshold: 3, recoveryHours: 24,
-    paused: false, retentionDays: 0
+    paused: false, retentionDays: 0, unavailableAfter: 3, reviewAfter: 5
 };
 
 export class DownloadPolicy {
@@ -68,6 +77,7 @@ export class DownloadPolicy {
     history: HistoryItem[] = [];
     warning = '';
     private nextTransfer = 0;
+    private readonly operations = new Map<string, number>();
     private writing = Promise.resolve();
 
     constructor(private storage: StorageController) {
@@ -123,21 +133,62 @@ export class DownloadPolicy {
         return ['suspended', 'rate limited'].includes(this.Status(id));
     }
 
-    Success(id: string, channel: 'list' | 'media') {
-        this.Site(id)[channel] = { success: Date.now() };
+    CanStart(id: string, channel: Channel) {
+        if (this.Blocked(id)) return false;
+        if (this.Status(id) !== 'testing') return true;
+        if (this.operations.get(id)) return false;
+        // The list probe takes priority when both channels are down.
+        return channel === (this.Site(id).list?.until ? 'list' : 'media');
+    }
+
+    Begin(id: string) {
+        this.operations.set(id, (this.operations.get(id) ?? 0) + 1);
+        const testing = this.Status(id) === 'testing';
+        return {
+            testing,
+            finish: () => {
+                const remaining = this.operations.get(id) - 1;
+                if (remaining) this.operations.set(id, remaining);
+                else this.operations.delete(id);
+            }
+        };
+    }
+
+    Success(id: string, channel: Channel, probe = false) {
+        const health = this.Site(id)[channel];
+        // Work already in flight at suspension cannot clear the incident.
+        if (health?.until && !probe) return;
+        this.Site(id)[channel] = { success: Date.now(), recovered: health?.until ? health.since : health?.recovered };
         void this.Save();
     }
 
-    Failure(id: string, channel: 'list' | 'media', error: unknown) {
+    Suspend(id: string, channel: Channel, series: string, reason: string) {
+        const health = this.Site(id)[channel] ??= {};
+        const now = Date.now();
+        if (health.until > now) return;
+        health.since ??= now;
+        health.suspendedAt = now;
+        health.until = now + this.settings.recoveryHours * 3600000;
+        health.reason = reason;
+        void this.Log({ site: id, series, chapter: '', result: `${channel} suspended`,
+            detail: `${reason} · Next test ${new Date(health.until).toISOString()}` });
+    }
+
+    Failure(id: string, channel: Channel, error: unknown, series?: string) {
         const reason = classify(error);
         const site = this.Site(id);
-        if (reason === 'rate limit') site.limitedUntil = retryTime(error);
-        if (reason === 'server' || reason === 'connector') {
+        if (reason === 'rate limit') site.limitedUntil = Math.max(site.limitedUntil || 0, retryTime(error));
+        if (reason === 'server' || reason === 'connector' || channel === 'list' && reason === 'parser') {
             const health = site[channel] ??= {};
+            if (health.until > Date.now()) return;
             health.reason = String(error).slice(0, 250);
             health.failures = (health.failures ?? 0) + 1;
             health.since ??= Date.now();
-            if (health.failures >= this.settings.threshold) health.until = Date.now() + this.settings.recoveryHours * 3600000;
+            health.firstSeries ??= series;
+            if (series && series !== health.firstSeries) health.multiple = true;
+            if (health.until || health.failures >= this.settings.threshold && health.multiple) {
+                this.Suspend(id, channel, series, health.reason);
+            }
         }
         void this.Save();
     }

@@ -38,16 +38,17 @@ function validate(data: Backup) {
     if (!integer(p.parallel, 1, 8) || !integer(p.kib, 0, 1000000) || !integer(p.reserve, 0, 10000000)
         || !integer(p.start, 0, 23) || !integer(p.end, 0, 23) || !integer(p.threshold, 1, 100)
         || !integer(p.recoveryHours, 1, 720) || !integer(p.retentionDays, 0, 3650)
+        || !integer(p.unavailableAfter ?? 3, 1, 100) || !integer(p.reviewAfter ?? 5, 1, 100)
         || typeof p.paused !== 'boolean') throw new Error('Invalid download preference');
     for (const site of Object.values(data.sites)) {
         if (!fields(site, [], ['limitedUntil'], ['paused', 'manual', 'sequential'])
             || !integer(site.cooldown ?? 0, 0, 365) || !integer(site.parallel ?? 1, 1, 8)) throw new Error('Invalid website preference');
         for (const health of [site.list, site.media]) {
-            if (health !== undefined && !fields(health, ['reason'], ['until', 'since', 'success', 'failures'])) throw new Error('Invalid website history');
+            if (health !== undefined && !fields(health, ['reason', 'firstSeries'], ['until', 'since', 'success', 'failures', 'suspendedAt', 'recovered'], ['multiple'])) throw new Error('Invalid website history');
         }
     }
     for (const pref of Object.values(data.series)) {
-        if (!fields(pref, ['alias', 'primary', 'language', 'ignored', 'latest', 'chapter'], ['checked', 'changed', 'page', 'readAt'], ['monthly'])
+        if (!fields(pref, ['alias', 'primary', 'language', 'ignored', 'latest', 'chapter'], ['checked', 'changed', 'page', 'readAt', 'listFailures', 'retryListAt'], ['monthly'])
             || !integer(pref.days ?? 1, 1, 365) || !Number.isFinite(pref.offset ?? 0)
             || !['adaptive', 'weekly', 'monthly', 'completed', 'suspended', 'custom'].includes(pref.cadence ?? 'adaptive')) {
             throw new Error('Invalid series preference');
@@ -107,7 +108,7 @@ export class LibraryBackup {
                 setting.Deserialize(value);
             }
         }
-        for (const key of Object.keys(defaults)) this.policy.settings[key] = parsed.policy[key];
+        for (const key of Object.keys(defaults)) this.policy.settings[key] = parsed.policy[key] ?? defaults[key];
         Object.assign(this.policy.sites, parsed.sites);
         this.policy.history = parsed.history.slice(0, 1000);
         await this.policy.Save();

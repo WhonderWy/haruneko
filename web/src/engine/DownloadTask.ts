@@ -3,6 +3,7 @@ import { Priority } from './taskpool/DeferredTask';
 import type { StorageController } from './StorageController';
 import type { ProxyManager } from './ProxyManager';
 import type { DownloadPages } from './DownloadPages';
+import type { Assessment } from './DownloadRecovery';
 import { type IObservable, Observable, ObservableArray } from './Observable';
 
 export const enum Status {
@@ -21,6 +22,8 @@ export class DownloadTask {
 
     public Saving = false;
     public Manual = false;
+    public Assessment?: Assessment;
+    public Recovery = false;
     constructor(public readonly Media: StoreableMediaContainer<MediaItem>, private readonly storageController: StorageController, private readonly proxy?: ProxyManager, public readonly Pages?: DownloadPages) {}
 
     public Pause() {

@@ -76,6 +76,16 @@ export abstract class FetchProvider {
         return response;
     }
 
+    // Parsed helpers discard Response.status. Preserve HTTP failures before
+    // an error page can turn into an empty chapter or a JSON syntax error.
+    private CheckStatus(response: Response) {
+        if (response.status >= 400) {
+            throw Object.assign(new Error(`HTTP ${response.status}`), {
+                status: response.status, retryAfter: response.headers.get('Retry-After')
+            });
+        }
+    }
+
     /**
      * Fetch and parse the remote HTML content into a virtual {@link Document} for further processing.
      * @param request - The request used to fetch the remote content.
@@ -88,6 +98,7 @@ export abstract class FetchProvider {
         const charsetPattern = /charset=([\w-]+)/;
 
         const response = await this.Fetch(request);
+        this.CheckStatus(response);
         const data = await response.arrayBuffer();
         let document = new DOMParser().parseFromString(new TextDecoder().decode(data), mime);
 
@@ -115,6 +126,7 @@ export abstract class FetchProvider {
      */
     public async FetchJSON<T extends JSONElement>(request: Request): Promise<T> {
         const response = await this.Fetch(request);
+        this.CheckStatus(response);
         return response.json();
     }
 
@@ -180,6 +192,7 @@ export abstract class FetchProvider {
             throw new InternalError(`The provided RegExp must contain the global 'g' modifier!`);
         }
         const response = await fetch(request);
+        this.CheckStatus(response);
         const data = await response.text();
         return Array.from(data.matchAll(regex), match => match.at(1));
     }
@@ -193,6 +206,7 @@ export abstract class FetchProvider {
     public async FetchProto<T extends JSONElement>(request: Request, schema: string, messageTypePath: string): Promise<T> {
         await this.proxy?.EnsureReady();
         const response = await fetch(request);
+        this.CheckStatus(response);
         const serialized = new Uint8Array(await response.arrayBuffer());
         const prototype = protobuf.parse(schema, { keepCase: true }).root.lookupType(messageTypePath);
         return prototype.decode(serialized).toJSON() as T;

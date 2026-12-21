@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import react from '@vitejs/plugin-react';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { parserRevisions } from './scripts/parser-revisions.mjs';
 
 const buildID = Date.now().toString(36).toUpperCase();
 
@@ -64,6 +65,7 @@ iw==
 
 // https://vitejs.dev/config/
 export default defineConfig({
+    define: { __PARSER_REVISIONS__: JSON.stringify(parserRevisions()) },
     plugins: [
         vue(),
         react(),
