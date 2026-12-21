@@ -54,7 +54,7 @@ export default class extends DecoratableMangaScraper {
         const { data: { episode } } = await this.FetchAPI<APIChapters>(`./v2/page/episodeAll?comicId=${manga.Identifier}`);
         return episode
             .sort((self, other) => other.order - self.order)
-            .map(({ episodeId, order }) => new Chapter(this, manga, `${episodeId}`, `${order}`));
+            .map(entry => new Chapter(this, manga, `${entry.episodeId}`, `${entry.order}`).WithMetadata(entry));
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page[]> {

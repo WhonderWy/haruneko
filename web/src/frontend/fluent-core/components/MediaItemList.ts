@@ -3,6 +3,8 @@ import type { StoreableMediaContainer, MediaContainer, MediaItem } from '../../.
 import { LocalizationProviderRegistration, type ILocalizationProvider } from '../services/LocalizationProvider';
 import { SettingsManagerRegistration, type ISettingsManager } from '../services/SettingsManager';
 import type { LazyScroll } from './LazyScroll';
+import { Chapter } from '../../../engine/providers/MangaPlugin';
+import { chapterDisplay } from '../../../engine/ChapterIndicators';
 
 //import IconSortNone from '@fluentui/svg-icons/icons/arrow_sort_20_regular.svg?raw';
 //import IconSortAscending from '@fluentui/svg-icons/icons/text_sort_ascending_20_regular.svg?raw';
@@ -100,11 +102,20 @@ const styles = css`
     }
 `;
 
+function display(entry: StoreableMediaContainer<MediaItem>) {
+    return entry instanceof Chapter ? chapterDisplay(entry, HakuNeko.DownloadManager.Policy.sites[entry.Parent.Parent.Identifier]?.indicators)
+        : { text: entry.Title, badge: '', subtitle: '' };
+}
+
 function CreateItemTemplate(container: MediaItemList) {
     return html<StoreableMediaContainer<MediaItem>, LazyScroll>`
         <div class="entry" style="${styleEntry}" onmouseover="this.querySelector('div.controls').style.visibility = 'visible'" onmouseout="this.querySelector('div.controls').style.visibility = 'hidden'">
             <div style="${styleTrim}"><!-- <fluent-checkbox></fluent-checkbox> --></div>
-            <div style="${styleTrim}">${model => model.Title}</div>
+            <div style="${styleTrim}" title="${model => display(model).text}">
+                <span lang="ja" style="font-weight:600; color:var(--colorBrandForeground1)">${model => display(model).badge}</span>
+                ${model => model.Title}
+                <small style="display:block; ${styleTrim}">${model => display(model).subtitle}</small>
+            </div>
             <div class="controls" style="${styleControls}">
                 <fluent-button
                     icon-only
@@ -170,7 +181,11 @@ export class MediaItemList extends FASTElement {
     @observable updating: Array<string> = [];
 
     public async FilterEntries() {
-        this.filtered = this.Entries?.filter(entry => this.Match(entry.Title)) ?? [];
+        this.filtered = this.Entries?.filter(entry => {
+            if (this.Match(entry.Title)) return true;
+            const { badge, text } = display(entry);
+            return this.Match(text) || !!badge && this.Match(badge);
+        }) ?? [];
     }
 
     public async UpdateEntries(event: Event): Promise<void> {
@@ -181,6 +196,7 @@ export class MediaItemList extends FASTElement {
                 this.updating = [ ...this.updating, container.Identifier ];
                 await container?.Update();
                 this.ContainerChanged();
+                await HakuNeko.DownloadManager.RefreshChapters(this.Entries.filter((entry): entry is Chapter => entry instanceof Chapter));
             }
         } catch (error) {
             console.warn(error);

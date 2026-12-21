@@ -29,7 +29,7 @@ export default class extends DecoratableMangaScraper {
         const dom = new DOMParser().parseFromString(html, 'text/html');
         return [...dom.body.querySelectorAll<HTMLAnchorElement>('div.div-chapter div.list-group a')].map(anchor => {
             const title = anchor.querySelector('span').textContent.trim();
-            return new Chapter(this, manga, anchor.hostname === this.URI.hostname ? anchor.pathname : anchor.href, title);
+            return new Chapter(this, manga, anchor.hostname === this.URI.hostname ? anchor.pathname : anchor.href, title).WithRow(anchor);
         });
     }
 }

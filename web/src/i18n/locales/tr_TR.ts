@@ -213,8 +213,6 @@ const translations: VariantResource = { // NOTE: Use defaults for missing transl
   Settings_Global_RPCPortInfo: "Bu HakuNeko uygulamasıyla etkileşim kurmak için uyumlu 3. taraf uygulamalar tarafından kullanılacak iletişim portu (örn. HakuNeko Assistant)",
   Settings_Global_RPCSecret: "RPC Şifresi",
   Settings_Global_RPCSecretInfo: "Uyumlu 3. taraf uygulamaların HakuNeko uygulamasıyla etkileşim kurması için gereken parola (örn. HakuNeko Assistant)",
-  Settings_Global_RetryCooldownDays: "Retry Cooldown",
-  Settings_Global_RetryCooldownDaysInfo: "The number of days to wait before a failed chapter download is retried again during a batch update.\nFailed chapter downloads will not be retried again before the cooldown has passed.\n\nDefault: 7 days",
   //
   Settings_FeatureFlags_Label: "Özellik Bayrakları",
   Settings_FeatureFlags_Description: "Özellikle HakuNeko geliştiricileri, katkıda bulunanlar ve uzman kullanıcılar için Gelişmiş/Deneysel seçenekler",

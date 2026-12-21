@@ -134,7 +134,7 @@ export default class extends DecoratableMangaScraper {
                         return versions.map(version => {
                             const link: HTMLAnchorElement = version instanceof HTMLAnchorElement ? version : version.querySelector('a[href^="/read/"]');
                             const group = version.querySelector('a[href^="/group/"]')?.textContent.trim();
-                            const chapter = new Chapter(this, manga, link.pathname, [`Chapter ${number}`, `[${lang}]`, group ? `[${group}]` : undefined].joinTitleSegments(), ...[chapterLanguageMap.get(lang)].filter(Boolean));
+                            const chapter = new Chapter(this, manga, link.pathname, [`Chapter ${number}`, `[${lang}]`, group ? `[${group}]` : undefined].joinTitleSegments(), ...[chapterLanguageMap.get(lang)].filter(Boolean)).WithRow(link);
                             return { number, chapter };
                         });
                     });

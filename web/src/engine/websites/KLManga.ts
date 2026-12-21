@@ -52,7 +52,7 @@ export default class extends DecoratableMangaScraper {
 
     public override async FetchChapters(manga: Manga): Promise<Chapter[]> {
         const { chapters } = await this.FetchAPI<APIManga>(`./manga/slug/${manga.Identifier}`);
-        return chapters.map(({ id, chapter }) => new Chapter(this, manga, `${id}`, `Chapter ${chapter}`));
+        return chapters.map(entry => new Chapter(this, manga, `${entry.id}`, `Chapter ${entry.chapter}`).WithMetadata(entry));
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page[]> {

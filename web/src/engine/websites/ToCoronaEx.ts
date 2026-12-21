@@ -23,6 +23,7 @@ type APIChapters = APIResults<{
     id: string;
     title: string;
     episode_order: number;
+    episode_status?: string;
 }[]>;
 
 type APIPages = {
@@ -82,7 +83,8 @@ export default class extends DecoratableMangaScraper {
             for (let run = true; run;) {
                 const endpoint = [`./episodes?comic_id=${manga.Identifier}&episode_status=free_viewing%2Conly_for_subscription&sort=episode_order&order=desc`, cursor ? `&after_than=${cursor}` : ''].join('');
                 const { resources, next_cursor } = await this.FetchAPI<APIChapters>(endpoint);
-                const chapters = resources.map(({ id, title }) => new Chapter(this, manga, id, title));
+                const chapters = resources.map(entry => new Chapter(this, manga, entry.id, entry.title)
+                    .WithMetadata(entry, entry.episode_status === 'only_for_subscription' ? 'restricted' : undefined));
                 yield* chapters;
                 cursor = next_cursor;
                 run = !!next_cursor;

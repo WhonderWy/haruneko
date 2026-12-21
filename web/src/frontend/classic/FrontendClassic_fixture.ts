@@ -157,7 +157,8 @@ export class TestFixture extends FrontendFixture {
         const page = await super.GetPage();
         await page.waitForSelector(selectorMediaItemLabels, { visible: true, timeout });
         for (const element of await page.$$(selectorMediaItemLabels)) {
-            const handle = await element.$('a.title');
+            // Access badges and row evidence are separate from the chapter title.
+            const handle = await element.$('a.title .caption > span');
             // biome-ignore lint/performance/useDomNodeTextContent: Layout awareness is required to strip whitespaces
             if (await handle.evaluate(anchor => anchor.innerText) === title) {
                 return element.$(selector).then(element => element.click());

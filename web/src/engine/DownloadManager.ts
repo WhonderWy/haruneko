@@ -1,7 +1,8 @@
 import { DownloadTask, Status } from './DownloadTask';
+import { indicator, type ChapterRow, matchRow } from './ChapterIndicators';
 import { DownloadPages } from './DownloadPages';
 import { classify, Day, DownloadPolicy, inWindow, seriesKey } from './DownloadPolicy';
-import { assess, failureRecord, isRestricted, recordOutcome, type Assessment } from './DownloadRecovery';
+import { assess, failureRecord, isRestricted, recordOutcome, type Assessment, type Failure } from './DownloadRecovery';
 import { ObservableArray, type IObservable } from './Observable';
 import { Chapter, type ChapterAccess, MangaPlugin } from './providers/MangaPlugin';
 import type { StoreableMediaContainer, MediaItem } from './providers/MediaPlugin';
@@ -18,11 +19,23 @@ type SavedTask = {
     site: string; series: string; title: string; id: string; chapter: string;
     paused: boolean; manual: boolean; error?: string;
     assessment?: Assessment; recovery?: boolean; access?: ChapterAccess; revision?: string;
+    row?: ChapterRow;
 };
 export type QueueResult = { accepted: number; skipped: Record<string, number> };
 
 export function downloadKey(media: Media) {
     return `${media.Parent?.Parent?.Identifier}::${media.Parent?.Identifier}::${media.Identifier}`;
+}
+
+// Plugins supply newest first. Alternate the oldest and newest remaining
+// eligible chapters, keeping the original list intact for recovery assessment.
+export function pincerOrder<T>(items: readonly T[]): T[] {
+    const ordered: T[] = [];
+    for (let first = 0, last = items.length - 1; first <= last; first++, last--) {
+        ordered.push(items[last]);
+        if (first !== last) ordered.push(items[first]);
+    }
+    return ordered;
 }
 
 export class DownloadManager {
@@ -66,15 +79,19 @@ export class DownloadManager {
         return this.scheduler?.GetAllScheduled().filter(entry => entry.status === 'failed' && entry.failure) ?? [];
     }
 
+    public FailureIndicator(failure: Failure) {
+        if (!failure.explicit) return matchRow(failure.chapter, failure.row, this.Policy.sites[failure.site]?.indicators);
+    }
+
     public Recovered(key: string) {
         const failure = this.scheduler?.GetSchedule(key)?.failure;
-        return !!failure?.incident && !failure.hold && failure.access === 'viewable'
+        return !!failure?.incident && !failure.hold && failure.access === 'viewable' && !this.FailureIndicator(failure)
             && this.Policy.sites[failure.site]?.media?.recovered === failure.incident;
     }
 
     public ProbeCandidate(key: string) {
         const failure = this.Schedule(key)?.failure;
-        return !!failure?.incident && !failure.hold && failure.access === 'viewable'
+        return !!failure?.incident && !failure.hold && failure.access === 'viewable' && !this.FailureIndicator(failure)
             && this.Policy.Status(failure.site) === 'testing' && this.Policy.sites[failure.site].media?.since === failure.incident;
     }
 
@@ -82,7 +99,10 @@ export class DownloadManager {
         const failure = this.scheduler?.GetSchedule(key)?.failure;
         const plugin = this.plugins?.WebsitePlugins.find(p => p.Identifier === failure?.site);
         if (!(plugin instanceof MangaPlugin)) throw new Error('Website unavailable');
-        return this.Enqueue(plugin.CreateEntry(failure.series, failure.title).CreateEntry(failure.id, failure.chapter));
+        const chapter = plugin.CreateEntry(failure.series, failure.title).CreateEntry(failure.id, failure.chapter);
+        chapter.Row = failure.row;
+        if (failure.explicit && failure.access) chapter.Parent.ChapterAccess.set(failure.id, failure.access);
+        return this.Enqueue(chapter);
     }
 
     public SaveReview(key: string) { return this.scheduler.SaveReview(key); }
@@ -150,6 +170,7 @@ export class DownloadManager {
                     id: task.Media.Identifier, chapter: task.Media.Title, paused: this.pausedByUser.has(task),
                     manual: task.Manual, error: task.Status.Value === Status.Failed ? task.Errors.Value[0]?.message || 'Failed' : undefined,
                     assessment: task.Assessment, recovery: task.Recovery,
+                    row: task.Media instanceof Chapter ? task.Media.Row : undefined,
                     access: task.Media instanceof Chapter ? task.Media.Parent.ChapterAccess.get(task.Media.Identifier) : undefined,
                     revision: task.Media instanceof Chapter ? task.Media.Parent.Parent.ParserRevision : undefined
                 }));
@@ -174,7 +195,12 @@ export class DownloadManager {
                 continue;
             }
             const chapter = plugin.CreateEntry(entry.series, entry.title).CreateEntry(entry.id, entry.chapter);
-            if (entry.access && entry.revision === plugin.ParserRevision) chapter.Parent.ChapterAccess.set(entry.id, entry.access);
+            chapter.Row = entry.row;
+            // A parser change invalidates old permission to download. Keep
+            // known restrictions until a fresh chapter list supersedes them.
+            if (entry.access && (entry.revision === plugin.ParserRevision || isRestricted(entry.access))) {
+                chapter.Parent.ChapterAccess.set(entry.id, entry.access);
+            }
             const task = this.Create(chapter, entry.manual);
             task.Assessment = entry.assessment;
             task.Recovery = entry.recovery;
@@ -200,8 +226,37 @@ export class DownloadManager {
         await this.EnqueueWithOptions(containers, { manualOverride: containers.length === 1 });
     }
 
+    public Restriction(chapter: Chapter) {
+        if (isRestricted(chapter.Access)) return chapter.Access;
+        return indicator(chapter, this.Policy.sites[chapter.Parent.Parent.Identifier]?.indicators)?.access;
+    }
+
+    // A refresh creates new Chapter instances. Pending tasks (including
+    // restored ones) must also see badges and access changes from this list.
+    public async RefreshChapters(entries: readonly Chapter[]) {
+        if (!entries.length || !this.queue.Value.length) return;
+        const current = new Map(entries.map(chapter => [downloadKey(chapter), chapter]));
+        let changed = false;
+        for (const task of this.queue.Value) {
+            if (!(task.Media instanceof Chapter) || this.active.has(task)) continue;
+            const chapter = current.get(downloadKey(task.Media));
+            if (!chapter || chapter === task.Media) continue;
+            changed = true;
+            task.Media.Row = chapter.Row;
+            const access = chapter.Parent.ChapterAccess.get(chapter.Identifier);
+            if (access) task.Media.Parent.ChapterAccess.set(chapter.Identifier, access);
+            else task.Media.Parent.ChapterAccess.delete(chapter.Identifier);
+        }
+        if (changed) {
+            this.Policy.Changed.Value++;
+            await this.SaveQueue();
+            this.Process();
+        }
+    }
+
     public async EnqueueWithOptions(containers: Media[], options: {
         manualOverride?: boolean; recovered?: boolean; entries?: readonly Chapter[]; probeKey?: string;
+        pincer?: boolean; claim?: (chapter: Chapter) => boolean;
         onSkip?: (media: Media, reason: string) => void;
     } = {}): Promise<QueueResult> {
         await Promise.all([this.Ready, this.scheduler?.Ready]);
@@ -216,17 +271,19 @@ export class DownloadManager {
             const task = existing ?? this.Create(media, manual);
             const site = this.Site(task);
             const failure = this.Schedule(key)?.failure;
+            const restricted = !manual && media instanceof Chapter && this.Restriction(media);
             const recovery = !manual && media instanceof Chapter && media.Access === 'viewable'
                 && (failure?.retry || options.recovered && this.Recovered(key) || options.probeKey === key && this.ProbeCandidate(key));
             let reason: string;
             if (existing && (this.active.has(task) || ![Status.Failed, Status.Completed].includes(task.Status.Value))) reason = 'in queue';
             else if (!manual && this.Policy.Blocked(site)) reason = this.Policy.Status(site);
-            else if (!manual && media instanceof Chapter && isRestricted(media.Access)) reason = media.Access;
+            else if (restricted) reason = restricted;
             else if (!manual && failure?.hold) reason = failure.hold;
             else if (!manual && this.scheduler?.IsDownloaded(key)) reason = 'downloaded';
             else if (!manual && !recovery && this.HasRecentFailure(task)) reason = 'cooldown';
             else if (!manual && !recovery && this.scheduler && !this.scheduler.ShouldDownload(key)) reason = 'not due';
             else if (!manual && existing?.Status.Value === Status.Completed && !this.scheduler) reason = 'downloaded';
+            else if (options.claim && media instanceof Chapter && !options.claim(media)) reason = 'duplicate';
             if (reason) {
                 result.skipped[reason] = (result.skipped[reason] ?? 0) + 1;
                 options.onSkip?.(media, reason);
@@ -256,10 +313,13 @@ export class DownloadManager {
         if (result.accepted) {
             for (const [parent, group] of groups) {
                 const entries = options.entries ?? parent.Entries.Value;
-                const assessment = assess(entries, new Set(group.map(t => t.Media.Identifier)));
+                const assessment = assess(entries, new Set(group.map(t => t.Media.Identifier)), chapter => !!this.Restriction(chapter));
                 for (const task of group) task.Assessment = assessment;
             }
-            this.queue.Value = tasks;
+            if (options.pincer) {
+                const admitted = new Set([...groups.values()].flat());
+                this.queue.Value = tasks.filter(task => !admitted.has(task)).concat(...[...groups.values()].map(pincerOrder));
+            } else this.queue.Value = tasks;
             await this.SaveQueue();
             for (const group of groups.values()) {
                 for (const task of group) {
@@ -317,7 +377,9 @@ export class DownloadManager {
                 target.Resume();
             }
             if (action === 'retry' && target.Status.Value === Status.Failed) {
-                target.Manual = true;
+                if (!task && target.Media instanceof Chapter && (this.Restriction(target.Media)
+                    || this.Schedule(downloadKey(target.Media))?.failure?.hold)) continue;
+                target.Manual = !!task;
                 target.Assessment = undefined;
                 target.Recovery = false;
                 target.Resume();
@@ -336,7 +398,9 @@ export class DownloadManager {
         const { start, end } = this.Policy.settings;
         if (!task.Manual && (!this.Policy.CanStart(id, 'media') || !inWindow(new Date().getHours(), start, end))) return false;
         if (this.Policy.Status(id) === 'testing' && !this.Policy.CanStart(id, 'media')) return false;
-        if (!task.Manual && task.Media instanceof Chapter && this.Policy.series[seriesKey(task.Media.Parent)]?.cadence === 'suspended') return false;
+        if (!task.Manual && task.Media instanceof Chapter && (task.Media.Parent.Refreshing || this.Restriction(task.Media)
+            || task.Recovery && task.Media.Access !== 'viewable'
+            || this.Policy.series[seriesKey(task.Media.Parent)]?.cadence === 'suspended')) return false;
         const active = [...this.active].filter(item => this.Site(item) === id);
         if (task.Recovery && (active.length || this.paceUntil.get(id) > Date.now())) return false;
         if (active.some(item => item.Recovery)) return false;
@@ -420,16 +484,17 @@ export class DownloadManager {
                     }
                 } else {
                     const chapter = task.Media instanceof Chapter ? task.Media : undefined;
-                    const incident = chapter && recordOutcome(task.Assessment, chapter, result);
+                    const restricted = chapter && this.Restriction(chapter);
+                    const incident = chapter && !restricted && recordOutcome(task.Assessment, chapter, result);
                     if (incident) this.Policy.Suspend(site, 'media', info.series, incident);
-                    else if (!chapter || chapter.Access === 'viewable' || result === 'rate limit') {
+                    else if (!chapter || !restricted && chapter.Access === 'viewable' || result === 'rate limit') {
                         this.Policy.Failure(site, 'media', error, task.Media.Parent?.Identifier);
                     }
                     if (result === 'rate limit') task.Resume();
                     else {
                         const previous = this.Schedule(key);
                         const failure = chapter && failureRecord(chapter, result, this.Policy, (previous?.attemptCount ?? 0) + 1, previous?.failure);
-                        if (probe && (!chapter || failure.access === 'viewable')) this.Policy.Suspend(site, 'media', info.series, `Recovery failed: ${result}`);
+                        if (probe && (!chapter || !restricted && failure.access === 'viewable')) this.Policy.Suspend(site, 'media', info.series, `Recovery failed: ${result}`);
                         if (failure && (result === 'access unknown' || isRestricted(failure.access))) {
                             this.scheduler?.Hold(key, failure);
                         } else {

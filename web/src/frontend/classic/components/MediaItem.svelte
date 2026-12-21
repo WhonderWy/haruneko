@@ -37,6 +37,16 @@
     } from '../../../engine/ItemflagManager';
     import { Store as UI } from '../stores/Stores.svelte';
     import { DownloadTask, Status } from '../../../engine/DownloadTask';
+    import { Chapter } from '../../../engine/providers/MangaPlugin';
+    import { chapterDisplay } from '../../../engine/ChapterIndicators';
+    const policy = HakuNeko.DownloadManager.Policy;
+    let display = $state.raw<ReturnType<typeof chapterDisplay>>();
+    $effect(() => {
+        const update = () => display = item instanceof Chapter ? chapterDisplay(item, policy.sites[item.Parent.Parent.Identifier]?.indicators) : undefined;
+        update();
+        policy.Changed.Subscribe(update);
+        return () => policy.Changed.Unsubscribe(update);
+    });
     import { Key as GlobalKey } from '../../../engine/SettingsGlobal';
     import { MangaExportFormat } from '../../../engine/exporters/MangaExporterRegistry';
     import { SanitizeFileName } from '../../../engine/StorageController';
@@ -274,15 +284,25 @@
                 {extractUnicodeFlagFromTags(item.Tags.Value)}
             </span>
         {/if}
-        <span title={item.Title}>{item.Title}</span>
+        {#if display?.badge}<span class="badge" lang="ja" title={display.match?.label || display.badge}>{display.badge}</span>{/if}
+        <span class="caption" title={display?.text || item.Title}>
+            <span>{item.Title}</span>
+            {#if display?.subtitle}<small>{display.subtitle}</small>{/if}
+        </span>
     </ClickableTile>
 </div>
 
 <style>
     .listitem {
         display: flex;
+        height: 44px;
+        align-items: center;
         user-select: none;
     }
+    .caption { min-width: 0; display: grid; line-height: 1.3; }
+    .caption > * { overflow: hidden; text-overflow: ellipsis; }
+    .caption small { color: var(--cds-text-secondary); font-size: .75rem; }
+    .badge { font-size: .75rem; border: 1px solid currentColor; padding: .15rem .3rem; margin-right: .4rem; }
     .listitem:hover,
     .listitem.hover {
         background-color: var(--cds-field-hover-01);
@@ -297,6 +317,7 @@
         background-color: var(--cds-background-active);
     }
     .listitem :global(.title) {
+        align-self: stretch;
         flex: auto;
         overflow: hidden;
         white-space: nowrap;

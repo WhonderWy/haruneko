@@ -13,7 +13,7 @@ export default class extends GodaBase {
     public override async FetchChapters(manga: Manga): Promise<Chapter[]> {
         const mangaId = (await FetchCSS(new Request(new URL(manga.Identifier, this.URI)), '#mangachapters')).at(0).dataset.mid;
         const anchors = await FetchCSS<HTMLAnchorElement>(new Request(new URL(`./manga/get?mid=${mangaId}&mode=all`, this.apiURL)), 'div.chapteritem a');
-        return anchors.map(({ dataset, pathname }) => new Chapter(this, manga, pathname, dataset.ct.replace(manga.Title, '').trim() || dataset.ct.trim())).reverse();
+        return anchors.map(anchor => new Chapter(this, manga, anchor.pathname, anchor.dataset.ct.replace(manga.Title, '').trim() || anchor.dataset.ct.trim()).WithRow(anchor)).reverse();
     }
 
     public override get Icon() {

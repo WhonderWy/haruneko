@@ -10,7 +10,9 @@ import { FetchCSS } from '../platform/FetchProvider';
         resolve([...document.querySelectorAll('div[id="'+mangaId+'"] li.pg-ep_list__item a')].map(chapter => {
             return {
                 id: new URL(chapter.pathname, window.location).pathname,
-                title: chapter.text.trim()
+                title: chapter.text.trim(),
+                description: chapter.closest('li').textContent.trim(),
+                label: chapter.querySelector('img[alt]')?.alt
             }
         }).filter(element => element.id != window.location.pathname).reverse());
     });

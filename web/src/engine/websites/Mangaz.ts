@@ -55,7 +55,7 @@ export default class extends DecoratableMangaScraper {
         const [body] = await FetchCSS(new Request(new URL(manga.Identifier, this.URI)), 'body');
         if (body.querySelector('li.item')) {
             return [...body.querySelectorAll('li.item')]
-                .map(ele => new Chapter(this, manga, ele.querySelector('button').dataset['url'].replace('navi', 'virgo/view'), ele.querySelector('span.title').textContent.trim()));
+                .map(ele => new Chapter(this, manga, ele.querySelector('button').dataset['url'].replace('navi', 'virgo/view'), ele.querySelector('span.title').textContent.trim()).WithRow(ele));
         } else {
             return [new Chapter(this, manga, body.querySelector('button').dataset['url'].replace('navi', 'virgo/view'), manga.Title)];
         };

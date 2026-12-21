@@ -15,12 +15,16 @@ type PageParameters = {
     keyData?: string;
 };
 
-function ChapterInfoExtractor(anchor: HTMLAnchorElement) {
-    const div = anchor.closest('div.p-chapterInfo');
+function ChapterInfoExtractor(div: HTMLDivElement) {
+    const anchor = div.querySelector<HTMLAnchorElement>('a.p-btn-chapter[href]:not([href*="register"], [href=""], [href^="#"])');
+    const number = div.querySelector('.p-chapterList_no').childNodes.item(0).textContent.trim();
+    const registration = div.querySelector('a.p-btn-chapter[href*="register"]');
     return {
-        id: anchor.pathname,
+        // Registration URLs are shared across chapters and cannot identify a reader.
+        id: anchor?.pathname ?? `register:${number}`,
+        access: anchor ? undefined : registration ? 'login required' as const : 'restricted' as const,
         title: [
-            div.querySelector('.p-chapterList_no').childNodes.item(0).textContent.trim(),
+            number,
             div.querySelector('.p-chapterList_name').textContent.trim(),
         ].filter(entry => entry).join(' - ').trim()
     };
@@ -28,7 +32,7 @@ function ChapterInfoExtractor(anchor: HTMLAnchorElement) {
 
 @Common.MangaCSS(/^{origin}\/books\/\d+$/, 'div.p-bookInfo_title h1')
 @Common.MangasMultiPageCSS('div.p-book_detail dt.p-book_title a', Common.PatternLinkGenerator('/free/list?page={page}'))
-@Common.ChaptersMultiPageCSS('ol.p-chapterList li div.p-chapterInfo a.p-btn-chapter:not([href*="register"])', Common.PatternLinkGenerator('{id}?page={page}'), 0, ChapterInfoExtractor, true)
+@Common.ChaptersMultiPageCSS('ol.p-chapterList li div.p-chapterInfo:has(.p-chapterList_no):has(.p-chapterList_name)', Common.PatternLinkGenerator('{id}?page={page}'), 0, ChapterInfoExtractor, true)
 export default class extends DecoratableMangaScraper {
 
     public constructor() {
@@ -44,6 +48,7 @@ export default class extends DecoratableMangaScraper {
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page[]> {
+        if (chapter.Identifier.startsWith('register:')) throw new Error(chapter.Access === 'login required' ? 'Login required' : 'Plugin_Common_Chapter_UnavailableError');
         const response = await Fetch(new Request(new URL(chapter.Identifier, this.URI)));
         const params = new URL(response.url).searchParams;
         const baseURL = params.get('directory');

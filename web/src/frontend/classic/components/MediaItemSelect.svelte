@@ -32,6 +32,8 @@
         MediaChild,
     } from '../../../engine/providers/MediaPlugin';
     import { FlagType } from '../../../engine/ItemflagManager';
+    import { Chapter } from '../../../engine/providers/MangaPlugin';
+    import { chapterDisplay } from '../../../engine/ChapterIndicators';
     import { resizeBar } from '../lib/actions';
     import { Key as GlobalKey } from '../../../engine/SettingsGlobal';
     import type { Directory } from '../../../engine/SettingsManager';
@@ -44,7 +46,18 @@
     let loadItem: Promise<MediaContainer<MediaChild>> = $state();
 
     $effect(() => {
-        loadItem = updateMedia(UI.selectedMedia);
+        const media = UI.selectedMedia;
+        loadItem = updateMedia(media);
+        const entries = media?.Entries;
+        const refresh = () => {
+            items = entries.Value as MediaContainer<MediaItem>[];
+            // Keep selections in the same order when a background check
+            // replaces chapters with fresh instances.
+            const current = new Map(items.map(item => [item.Identifier, item]));
+            selectedItems = selectedItems.map(item => current.get(item.Identifier)).filter(Boolean);
+        };
+        entries?.Subscribe(refresh);
+        return () => entries?.Unsubscribe(refresh);
     });
 
     /**
@@ -56,17 +69,13 @@
     async function updateMedia( media: MediaContainer<MediaChild> ): Promise<MediaContainer<MediaChild>> {
         items = [];
         selectedItems = [];
-        return new Promise(async (resolve, reject) => {
-            try {
-                if (media) {
-                    await media?.Update();
-                    items = media?.Entries.Value as MediaContainer<MediaItem>[];
-                }
-                resolve(media);
-            } catch (error) {
-                reject(error);
-            }
-        });
+        if (media) {
+            await media.Update();
+            const entries = media.Entries.Value as MediaContainer<MediaItem>[];
+            if (media === UI.selectedMedia) items = entries;
+            await HakuNeko.DownloadManager.RefreshChapters(entries.filter((item): item is Chapter => item instanceof Chapter));
+        }
+        return media;
     }
 
     $effect(() => {
@@ -92,12 +101,11 @@
     $effect(() => {
         filteredItems = items?.filter((item) => {
             let conditions: boolean[] = [];
-            if (itemNameFilter)
-                conditions.push(
-                    item.Title.toLowerCase().indexOf(
-                        itemNameFilter.toLowerCase(),
-                    ) !== -1,
-                );
+            if (itemNameFilter) {
+                const display = item instanceof Chapter && chapterDisplay(item, HakuNeko.DownloadManager.Policy.sites[item.Parent.Parent.Identifier]?.indicators);
+                const text = display ? `${item.Title} ${display.text} ${display.badge}` : item.Title;
+                conditions.push(text.toLowerCase().includes(itemNameFilter.toLowerCase()));
+            }
             if (langFilter) conditions.push(item.Tags.Value.includes(langFilter));
             return conditions.every((condition) => condition);
         });
@@ -271,7 +279,7 @@
      *
      * @param items - The media items to enqueue.
      */
-    async function downloadItems(items: MediaContainer<MediaItem>[]) {
+    async function downloadItems(items: MediaContainer<MediaItem>[], manualOverride = false) {
         try {
             await HakuNeko.SettingsManager.OpenScope().Get<Directory>(GlobalKey.MediaDirectory).EnsureAccess();
         } catch(error) {
@@ -282,13 +290,7 @@
 
         const storeableItems = items.map(item => item as StoreableMediaContainer<MediaItem>);
 
-        // Single-item download: manual override (bypass schedule)
-        if (storeableItems.length === 1) {
-            await window.HakuNeko.DownloadManager.EnqueueWithOptions(storeableItems, { manualOverride: true });
-        } else {
-            // Batch download: use smart scheduling
-            await window.HakuNeko.DownloadManager.EnqueueWithOptions(storeableItems, { manualOverride: false });
-        }
+        await window.HakuNeko.DownloadManager.EnqueueWithOptions(storeableItems, { manualOverride });
     }
     /**
      * Enqueues all items that have not been viewed or are not currently being viewed.
@@ -319,7 +321,7 @@
             <ContextMenuOption
                 labelText="Download - {contextItem?.Title}"
                 shortcutText="⌘D"
-                onclick={() => downloadItems([contextItem])}
+                onclick={() => downloadItems([contextItem], true)}
             />
         {/if}
         {#if selectedItems.length > 1}
@@ -425,7 +427,7 @@
                 <div>... items</div>
             </div>
         {:then}
-            <VirtualList items={showItems} itemHeight={24} container={itemsdiv} containerHeight={itemsdivHeight}>
+            <VirtualList items={showItems} itemHeight={44} container={itemsdiv} containerHeight={itemsdivHeight}>
                 {#snippet children(item)}
                     <MediaComponent
                         {item}
@@ -461,7 +463,7 @@
             {#if selectedItems.length > 0}
                 <MenuButton labelText="Download" size="sm" intrinsicAlign="end">
                     {#if selectedItems.length === 1}
-                        <MenuItem on:click={() => downloadItems(selectedItems)}>Selected (1)</MenuItem>
+                        <MenuItem on:click={() => downloadItems(selectedItems, true)}>Selected (1)</MenuItem>
                     {:else }
                         <MenuItem on:click={() => downloadItems(selectedItems.toReversed())}>Selecteds ({selectedItems.length})</MenuItem>
                     {/if}

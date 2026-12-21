@@ -13,7 +13,8 @@ type APIMangas = {
 };
 
 @Common.MangaCSS<HTMLMetaElement>(/^{origin}\/read\/[^/]+\/$/, 'aside h1.m-title')
-@Common.ChaptersSinglePageCSS<HTMLAnchorElement>('div.chapters-list a:not(.unreleased)', undefined, anchor => ({
+@Common.ChaptersSinglePageCSS<HTMLAnchorElement>('div.chapters-list a', undefined, anchor => ({
+    access: anchor.classList.contains('unreleased') ? 'unreleased' : undefined,
     id: anchor.pathname,
     title: anchor.querySelector('p.t').textContent.trim()
 }))

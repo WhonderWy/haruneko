@@ -213,8 +213,6 @@ const translations: VariantResource = { // NOTE: Use defaults for missing transl
   Settings_Global_RPCPortInfo: "Die Port-Nummer für die Kommunikation zwischen HakuNeko und Drittanbieter Programmen (z.B. HakuNeko Assistant)",
   Settings_Global_RPCSecret: "RPC Schlüssel",
   Settings_Global_RPCSecretInfo: "Der Zugriffsschlüssel für die Kommunikation zwischen HakuNeko und Drittanbieter Programmen (z.B. HakuNeko Assistant)",
-  Settings_Global_RetryCooldownDays: "Retry Cooldown",
-  Settings_Global_RetryCooldownDaysInfo: "The number of days to wait before a failed chapter download is retried again during a batch update.\nFailed chapter downloads will not be retried again before the cooldown has passed.\n\nDefault: 7 days",
   //
   Settings_FeatureFlags_Label: "Experten Einstellungen",
   Settings_FeatureFlags_Description: "Erweiterte/Experimentelle Funktionen für Entwickler, Mitwirkende und erfahrene Benutzer",

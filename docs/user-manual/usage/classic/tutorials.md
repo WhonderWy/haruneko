@@ -4,7 +4,11 @@
 
 Choose **Settings → General → Media Directory**, then click **Download ALL series** in Bookmarks or Downloads.
 This checks every bookmark, including series hidden by a filter and chapters marked as viewed.
-It queues missing chapters oldest first within each series. Existing downloads, queued chapters,
+Download ALL and automatic downloads check the full chapter list for each series, including
+free chapters between stretches of locked chapters. They queue eligible chapters from both ends:
+oldest, newest, second oldest, second newest, and so on. For example, if only chapters 1–3,
+47, 64 and 98–100 qualify, the order is **1 → 100 → 2 → 99 → 3 → 98 → 47 → 64**.
+The chapter list and manual selections keep their usual order. Existing downloads, queued chapters,
 cooldowns, suspended sources and suspended series are skipped. **Stop scan** leaves queued jobs in place.
 Expand **Last Download ALL** in Downloads to see separate series and chapter totals.
 Choose a skip or failure reason to see the affected entries.
@@ -14,6 +18,29 @@ to the front. Pausing keeps finished pages. Removing a job discards its temporar
 After a restart HaruNeko restores unfinished jobs and reuses saved pages when the page URLs and
 order match. If a website rotates its URLs, the chapter starts again. A single explicit retry
 can bypass a cooldown or batch suspension; rate limits and pause controls still apply.
+
+## Check chapter access and adjust website rules
+
+Classic and Fluent show chapter details supplied by the website. Hover over a truncated row
+to read the full text. These details are separate from the chapter title and filename.
+Look for **有料** (paid), **要ログイン** (login required), **未公開** (unreleased),
+**公開終了** (no longer available) or **閲覧制限** (restricted). Restricted chapters remain
+visible but batch actions skip them, including repairs. **閲覧可否不明** means access is unknown.
+Unknown chapters can be tried on a first download. A free offer alone does not clear a retry hold.
+
+1. In Classic, open **Downloads → Check for updates** to load your bookmarked series.
+2. Open **Indicator Inspector** and choose a website. Counts and examples come from loaded
+   chapter lists. A chapter contributes once per label. A label can appear on an owned chapter,
+   so its count can exceed the number of skips.
+3. Check a label to skip matches or uncheck it to disable the rule. Built-in Japanese rules
+   match standalone labels. For a custom rule, enter a literal phrase and choose **Preview phrase**.
+   Custom phrases also match within titles, so check the examples before applying them.
+4. Review the changes and choose **Apply rules** or **Discard changes**. Rules are saved for
+   that website. Explicit parser access takes priority, including purchases. The next refresh
+   checks the latest labels again. Removing a text restriction preserves independent cooldowns,
+   manual pauses and retry holds.
+
+**Last Download ALL** and **Chapter failures** show the relevant text and matched rule where available.
 
 ## Schedule checks and downloads
 

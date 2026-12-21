@@ -4,6 +4,7 @@ import { Delay } from '../../BackgroundTimers';
 import { WebsiteResourceKey as R } from '../../../i18n/ILocale';
 import { Exception } from '../../Error';
 import { FetchCSS, FetchHTML } from '../../platform/FetchProvider';
+import { readChapterRows } from '../../ChapterIndicators';
 import { type MangaScraper, type MangaPlugin, Manga, Chapter, Page } from '../../providers/MangaPlugin';
 import DeProxify from '../../transformers/ImageLinkDeProxifier';
 import * as Common from './Common';
@@ -221,9 +222,12 @@ export function MangasMultiPageAJAX(query = queryMangaListLinks, throttle = 0, p
 
 export async function FetchChaptersCSS(this: MangaScraper, manga: Manga, request: Request, query = queryChapterListLinks, extract = DefaultInfoExtractor): Promise<Chapter[]> {
     const data = await FetchCSS<HTMLAnchorElement>(request, query);
-    return data.map(element => {
+    const rows = readChapterRows(data);
+    return data.map((element, index) => {
         const { id, title } = extract.call(this, element, new URL(request.url));
-        return new Chapter(this, manga, id, title.replace(manga.Title, '').trim() || manga.Title);
+        const chapter = new Chapter(this, manga, id, title.replace(manga.Title, '').trim() || manga.Title);
+        chapter.Row = rows[index];
+        return chapter;
     });
 }
 

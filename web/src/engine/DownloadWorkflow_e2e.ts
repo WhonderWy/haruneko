@@ -1,12 +1,14 @@
 import { expect, it } from 'vitest';
 import { tmpdir } from 'node:os';
-import { PuppeteerFixture } from '../../../test/PuppeteerFixture';
+import { FrontendFixture } from '../../test/FrontendFixture';
 import type { Choice, Directory } from './SettingsManager';
 import type { MangaPlugin } from './providers/MangaPlugin';
 
-it('downloads two bookmarked series to local storage, verifies them and skips both on repeat', async () => {
-    const page = await new PuppeteerFixture().GetPage();
-    await page.waitForSelector('#tasksstatus');
+it('downloads two bookmarked series to local storage, verifies them and skips both on repeat', { timeout: 20_000 }, async () => {
+    // Other suites may leave the shared Electron window in Fluent or with bookmarks.
+    const fixture = new FrontendFixture();
+    await fixture.Reset('classic', '#tasksstatus');
+    const page = await fixture.GetPage();
     await page.evaluate(() => document.querySelector<HTMLElement>('#tasksstatus').click());
     await page.waitForSelector('#downloadmanager button');
     const results = await page.evaluate(async nativeRoot => {
@@ -37,7 +39,8 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
                 const item = { Link: 'local', Fetch: async () => image };
                 Object.defineProperty(chapter, 'Entries', { value: { Value: [item] } });
                 chapter.Update = async () => {};
-                Object.defineProperty(bookmark, 'Entries', { value: { Value: [chapter] } });
+                Object.defineProperty(bookmark, 'Entries', { value: manga.Entries });
+                Reflect.set(manga.Entries, 'Value', [chapter]);
                 bookmark.Update = async () => {};
             }
             const all = [...document.querySelectorAll<HTMLButtonElement>('#downloadmanager button')].find(button => button.textContent.trim() === 'Download ALL series');
@@ -103,6 +106,7 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
             const policy = app.DownloadManager.Policy;
             const key = `${site.Identifier}::test-one::outage`;
             const chapter = site.CreateEntry('test-one', 'test-one').CreateEntry('outage', 'Outage');
+            chapter.Parent.ChapterAccess.set('outage', 'viewable');
             bookmarks[0].Entries.Value.push(chapter);
             policy.Suspend(site.Identifier, 'media', 'test-one', 'Test outage');
             const incident = policy.Site(site.Identifier).media.since;
@@ -133,9 +137,43 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
                 recovered.click();
             });
             app.DownloadScheduler.ClearSchedule(key);
+            const row = document.createElement('div');
+            row.innerHTML = `<a><span>第３話</span> <strong>特別編</strong></a>
+                <span class="badge">先読み</span><img alt="チケット"><i aria-label="鍵"></i>
+                <small data-status="準備中">12月1日</small><span hidden>有料</span>`;
+            const sample = chapter.Parent.CreateEntry('sample', '第３話 特別編').WithRow(row.querySelector('a'));
+            bookmarks[0].Entries.Value.push(sample);
+            const selector = document.querySelector<HTMLSelectElement>('#indicator-site');
+            if (!selector) throw new Error('Indicator Inspector missing from dashboard');
+            selector.closest('details').open = true;
+            selector.value = site.Identifier;
+            selector.dispatchEvent(new Event('change', { bubbles: true }));
+            await new Promise(requestAnimationFrame);
+            const phrase = document.querySelector<HTMLInputElement>('#indicator-phrase');
+            if (!phrase) throw new Error(`Missing phrase field: ${selector.outerHTML}`);
+            phrase.value = '先読み';
+            phrase.dispatchEvent(new Event('input', { bubbles: true }));
+            await Promise.resolve();
+            phrase.form.requestSubmit();
+            await Promise.resolve();
+            const preview = document.querySelector('#indicator-preview').textContent;
+            const before = app.DownloadManager.Restriction(sample);
+            document.querySelector<HTMLButtonElement>('#indicator-apply').click();
+            await Promise.resolve();
+            const after = app.DownloadManager.Restriction(sample);
+            const evidence = (await app.AutoDownloadScheduler.Run('all')).details.find(detail => detail.chapter === sample.Title);
+            const rule = [...selector.closest('details').querySelectorAll('li')].find(li => li.querySelector('strong')?.textContent === '先読み');
+            rule.querySelector('input').click();
+            await Promise.resolve();
+            const reconsider = document.querySelector('#indicator-preview').textContent;
+            document.querySelector<HTMLButtonElement>('#indicator-apply').click();
+            await Promise.resolve();
+            const disabled = app.DownloadManager.Restriction(sample);
+            delete policy.Site(site.Identifier).indicators;
             await app.DownloadManager.Dequeue(...app.DownloadManager.Queue.Value.filter(t => t.Media.Parent.Identifier.startsWith('test-')));
             await app.DownloadManager.Control('resume');
-            return { first, second, findings, status, repair, retry, drillDown, statuses, retried, logged, nextCheck };
+            return { first, second, findings, status, repair, retry, drillDown, statuses, retried, logged, nextCheck,
+                sample: sample.Row, preview, before, after, evidence, reconsider, disabled };
         } finally {
             for (const bookmark of bookmarks) await app.BookmarkPlugin.Remove(bookmark);
             directory.Value = original.directory;
@@ -159,4 +197,12 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
     expect(results.statuses[1]).toEqual([expect.stringContaining('Waiting for parser update')]);
     expect(results.statuses[2]).toEqual([expect.stringContaining('Unavailable')]);
     expect(results).toMatchObject({ retried: 1, logged: true, nextCheck: true });
+    expect(results.sample.text).toBe('第３話 特別編 先読み 12月1日');
+    expect(results.sample.labels).toEqual(expect.arrayContaining(['先読み', 'チケット', '鍵', '準備中']));
+    expect(results.preview).toContain('1 newly skipped');
+    expect(results.before).toBeUndefined();
+    expect(results.after).toBe('restricted');
+    expect(results.evidence).toMatchObject({ indicator: '先読み', reason: 'restricted', text: expect.stringContaining('チケット') });
+    expect(results.reconsider).toContain('1 no longer filtered');
+    expect(results.disabled).toBeUndefined();
 });

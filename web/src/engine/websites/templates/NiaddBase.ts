@@ -23,9 +23,10 @@ export class NiaddBase extends DecoratableMangaScraper {
     public override async FetchChapters(manga: Manga): Promise<Chapter[]> {
         const link = new URL(!this.isNovelWebsite ? `${manga.Identifier.replace(/\.html$/, '/chapters.html')}` : manga.Identifier, this.URI);
         const chapters = await FetchCSS<HTMLAnchorElement>(new Request(link), 'ul.chapter-list > a, div.chp-item a');
-        return chapters.map(({ pathname, href, search, title }) => {
+        return chapters.map(element => {
+            const { pathname, href, search, title } = element;
             const link = !search ? pathname : href;
-            return new Chapter(this, manga, link, title.replace(manga.Title, '').replace(/^\s*:/, '').trim() || title);
+            return new Chapter(this, manga, link, title.replace(manga.Title, '').replace(/^\s*:/, '').trim() || title).WithRow(element);
         });
     }
 

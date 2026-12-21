@@ -213,8 +213,6 @@ const translations: VariantResource = { // NOTE: Use defaults for missing transl
   Settings_Global_RPCPortInfo: "crwdns1588:0crwdne1588:0",
   Settings_Global_RPCSecret: "crwdns1590:0crwdne1590:0",
   Settings_Global_RPCSecretInfo: "crwdns1592:0crwdne1592:0",
-  Settings_Global_RetryCooldownDays: "Retry Cooldown",
-  Settings_Global_RetryCooldownDaysInfo: "The number of days to wait before a failed chapter download is retried again during a batch update.\nFailed chapter downloads will not be retried again before the cooldown has passed.\n\nDefault: 7 days",
   //
   Settings_FeatureFlags_Label: "crwdns2146:0crwdne2146:0",
   Settings_FeatureFlags_Description: "crwdns2148:0crwdne2148:0",

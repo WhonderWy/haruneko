@@ -39,9 +39,10 @@ export default class extends DecoratableMangaScraper {
 
     private async ExtractChapters(manga: Manga, endpoint: URL): Promise<Chapter[]> {
         const data = await FetchCSS<HTMLAnchorElement>(new Request(endpoint), 'div.works-chapter-item a');
-        return data.map(({ pathname, textContent }) => {
+        return data.map(anchor => {
+            const { pathname, textContent } = anchor;
             const { tag, language } = this.ExtractLanguage(pathname);
-            return new Chapter(this, manga, pathname, [textContent.trim(), `[${language}]`].joinTitleSegments(), tag);
+            return new Chapter(this, manga, pathname, [textContent.trim(), `[${language}]`].joinTitleSegments(), tag).WithRow(anchor);
         });
     }
 

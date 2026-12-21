@@ -68,7 +68,7 @@ export default class extends DecoratableMangaScraper {
     public override async FetchChapters(manga: Manga): Promise<Chapter[]> {
         const { chaotic_payload } = await this.FetchChaotic<ChaoticAnswer>(manga.Identifier);
         const { chapters_list } = this.DecryptPayload<JSONChapters>(chaotic_payload, 'NicoMangaX2');
-        return chapters_list.map(({ chapter, ur }) => new Chapter(this, manga, new URL(ur, this.URI).pathname, `Chapter ${chapter}`));
+        return chapters_list.map(entry => new Chapter(this, manga, new URL(entry.ur, this.URI).pathname, `Chapter ${entry.chapter}`).WithMetadata(entry));
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page[]> {

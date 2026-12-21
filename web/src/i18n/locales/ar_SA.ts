@@ -213,8 +213,6 @@ const translations: VariantResource = { // NOTE: Use defaults for missing transl
   Settings_Global_RPCPortInfo: "ميناء الاتصالات الذي ستستخدمه الطلبات المتوافقة مع الأطراف الثالثة للتفاعل مع نموذج هاكونيكو هذا (مثل مساعد هاكونيكو)",
   Settings_Global_RPCSecret: "سر RPC",
   Settings_Global_RPCSecretInfo: "عبارة السر المطلوبة من الطلبات المتوافقة مع الطرف الثالث للتفاعل مع نموذج هاكونيكو (مثلا مساعد هاكونيكو)",
-  Settings_Global_RetryCooldownDays: "Retry Cooldown",
-  Settings_Global_RetryCooldownDaysInfo: "The number of days to wait before a failed chapter download is retried again during a batch update.\nFailed chapter downloads will not be retried again before the cooldown has passed.\n\nDefault: 7 days",
   //
   Settings_FeatureFlags_Label: "أعلام الميزة",
   Settings_FeatureFlags_Description: "خيارات متقدمة/تجريبية خاصة لمطوري HakuNeko والمساهمين ومستخدمي الطاقة",

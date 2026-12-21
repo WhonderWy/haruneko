@@ -61,7 +61,7 @@ export default class extends DecoratableMangaScraper {
 
     public override async FetchChapters(manga: Manga): Promise<Chapter[]> {
         const { chapters } = await this.FetchAPI<TitleView>(`./title?tag=${manga.Identifier}`, 'ComicZerosum.TitleView');
-        return chapters.map(({ id, name }) => new Chapter(this, manga, id.toString(), name));
+        return chapters.map(entry => new Chapter(this, manga, entry.id.toString(), entry.name).WithMetadata(entry));
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page[]> {

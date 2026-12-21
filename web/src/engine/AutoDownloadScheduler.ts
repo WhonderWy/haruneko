@@ -1,5 +1,6 @@
 import { downloadKey, type DownloadManager, type QueueResult } from './DownloadManager';
 import { isRestricted, reviewFailure } from './DownloadRecovery';
+import { chapterDisplay } from './ChapterIndicators';
 import type { DownloadDirectoryScanner } from './DownloadDirectoryScanner';
 import { chapterNumber, classify, Day, interval, inWindow, type SeriesPolicy } from './DownloadPolicy';
 import { Chapter, MangaPlugin } from './providers/MangaPlugin';
@@ -15,7 +16,7 @@ type Mode = 'automatic' | 'check' | 'all' | 'verify' | 'recovered';
 type Report = QueueResult & {
     mode: Mode; total: number; checked: number; failed: number; skippedSeries: number;
     found: number; current: string; finished?: number; error?: string; cancelled?: boolean;
-    details: { site: string; series: string; chapter?: string; reason: string }[];
+    details: { site: string; series: string; chapter?: string; reason: string; text?: string; indicator?: string }[];
 };
 
 export function nextCheck(pref: SeriesPolicy, days: number, now = Date.now()) {
@@ -151,8 +152,16 @@ export class AutoDownloadScheduler {
                 const changed = revision && records.some(({ failure }) => revision !== (failure.reviewed ?? failure.revision));
                 const probe = policy.Status(site) === 'testing';
                 const mediaProbe = probe && !policy.sites[site].list?.until;
-                const detail = (reason: string, chapter?: string) => report.details.push({ site, series: bookmark.Title, chapter, reason });
-                const skip = (reason: string, chapter: string) => {
+                const detail = (reason: string, chapter?: Chapter | string) => {
+                    const row = { site, series: bookmark.Title, reason };
+                    if (chapter instanceof Chapter) {
+                        const display = chapterDisplay(chapter, policy.sites[site]?.indicators);
+                        report.details.push({ ...row, chapter: chapter.Title,
+                            text: display.text !== chapter.Title ? display.text : undefined,
+                            indicator: display.match?.label ?? (isRestricted(chapter.Access) ? display.badge : undefined) });
+                    } else report.details.push({ ...row, chapter });
+                };
+                const skip = (reason: string, chapter: Chapter | string) => {
                     detail(reason, chapter);
                     report.skipped[reason] = (report.skipped[reason] || 0) + 1;
                 };
@@ -200,11 +209,21 @@ export class AutoDownloadScheduler {
                 try {
                     await this.flags.LoadContainerFlags(bookmark);
                     const entries = bookmark.Entries.Value.filter((item): item is Chapter => item instanceof Chapter);
+                    await this.manager.RefreshChapters(entries);
                     const byId = new Map(entries.map(chapter => [chapter.Identifier, chapter]));
                     for (const { key, failure } of records) {
-                        const explicit = bookmark.ChapterAccess?.get(failure.id);
-                        const access = explicit ?? byId.get(failure.id)?.Access ?? 'unknown';
-                        if (reviewFailure(failure, revision, access, explicit !== undefined)) {
+                        const chapter = byId.get(failure.id);
+                        const explicit = chapter?.Parent.ChapterAccess.get(failure.id) ?? bookmark.ChapterAccess?.get(failure.id);
+                        const access = explicit ?? chapter?.Access ?? 'unknown';
+                        // Text filters are reversible. Keep their evidence separate
+                        // from parser holds, retry dates and attempt counters.
+                        const updated = chapter && (failure.explicit !== (explicit !== undefined)
+                            || JSON.stringify(failure.row) !== JSON.stringify(chapter.Row));
+                        if (updated) {
+                            failure.row = chapter.Row;
+                            failure.explicit = explicit !== undefined;
+                        }
+                        if (reviewFailure(failure, revision, access, explicit !== undefined) || updated) {
                             await this.manager.SaveReview(key);
                         }
                     }
@@ -220,45 +239,58 @@ export class AutoDownloadScheduler {
                     const unseen = new Set(automatic || check ? await bookmark.GetUnflaggedContent() : []);
                     if (!entries.length && !bookmark.ChapterAccess?.size) detail('empty chapter list');
                     if (check) {
-                        report.found += unseen.size;
+                        for (const chapter of entries) {
+                            const restriction = this.manager.Restriction(chapter);
+                            if (restriction) skip(restriction, chapter);
+                            else if (unseen.has(chapter)) report.found++;
+                        }
                         report.checked++;
                         pref.checked = Date.now();
                         continue;
                     }
                     if (verify) this.scanner.Gaps(entries);
                     const candidates: Chapter[] = [];
-                    for (const chapter of entries.reverse()) {
+                    const reservations = new Map<Chapter, { path: string; alias: string }>();
+                    for (const chapter of entries) {
                         if (this.cancelled) break;
                         const key = downloadKey(chapter);
                         if (recovered && (!this.manager.Recovered(key) || chapter.Access !== 'viewable')) continue;
+                        const restriction = this.manager.Restriction(chapter);
+                        if (restriction && !verify) {
+                            skip(restriction, chapter);
+                            continue;
+                        }
                         const number = chapterNumber(chapter.Title);
                         const group = pref.primary || bookmark.StorageKey;
                         const alias = linked.has(group) && number !== undefined ? `${group}::${number + (pref.offset || 0)}` : '';
                         const path = this.scanner.Path(chapter).join('/');
-                        const state = await this.scanner.Inspect(chapter, verify);
+                        const state = await this.scanner.Inspect(chapter, verify, !restriction);
                         if (state === 'stored' || state === 'moved' || state === 'removed') {
                             if (alias) claimed.add(alias);
-                            skip(state === 'removed' ? 'removed by retention' : state, chapter.Title);
+                            skip(state === 'removed' ? 'removed by retention' : state, chapter);
                             continue;
                         }
                         if (verify) continue;
                         if (automatic && !unseen.has(chapter)) {
-                            skip('viewed or reading', chapter.Title);
+                            skip('viewed or reading', chapter);
                             continue;
                         }
-                        if (paths.has(path) || alias && claimed.has(alias)) {
-                            skip('duplicate', chapter.Title);
-                            continue;
-                        }
-                        paths.add(path);
-                        if (alias) claimed.add(alias);
+                        reservations.set(chapter, { path, alias });
                         candidates.push(chapter);
                     }
                     if (!this.cancelled && candidates.length) {
                         report.found += candidates.length;
                         const result = await this.manager.EnqueueWithOptions(candidates, {
                             probeKey: mediaProbe ? candidates.map(downloadKey).find(key => this.manager.ProbeCandidate(key)) : undefined,
-                            recovered, entries, onSkip: (item, reason) => detail(reason, item.Title)
+                            recovered, entries, pincer: automatic || mode === 'all',
+                            claim: chapter => {
+                                const { path, alias } = reservations.get(chapter);
+                                if (paths.has(path) || alias && claimed.has(alias)) return false;
+                                paths.add(path);
+                                if (alias) claimed.add(alias);
+                                return true;
+                            },
+                            onSkip: (item, reason) => detail(reason, item instanceof Chapter ? item : item.Title)
                         });
                         report.accepted += result.accepted;
                         for (const [reason, count] of Object.entries(result.skipped)) report.skipped[reason] = (report.skipped[reason] ?? 0) + count;

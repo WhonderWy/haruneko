@@ -152,7 +152,6 @@ export default class extends DecoratableMangaScraper {
         const { data } = await this.FetchAPI<APIChapters>(uri.href);
 
         return !data ? [] : data
-            .filter(({ attributes: { pages, isUnavailable } }) => pages && !isUnavailable)
             .map(({ id, attributes, relationships }) => {
                 const groups = relationships.filter(relation => relation.type === 'scanlation_group' && relation.attributes?.name);
                 const title = [
@@ -163,7 +162,8 @@ export default class extends DecoratableMangaScraper {
                     groups.length > 0 ? `[${groups.map(group => group.attributes.name).join(', ')}]` : null,
                 ].joinTitleSegments();
                 const languageCode = attributes.translatedLanguage?.split('-')?.shift();
-                return new Chapter(this, manga, id, title.trim(), ...chapterLanguageMap.get(languageCode) ?? []);
+                return new Chapter(this, manga, id, title.trim(), ...chapterLanguageMap.get(languageCode) ?? [])
+                    .WithMetadata(attributes, attributes.pages && !attributes.isUnavailable ? 'viewable' : 'restricted');
             });
     }
 

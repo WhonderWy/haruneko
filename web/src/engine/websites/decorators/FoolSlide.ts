@@ -110,7 +110,7 @@ export async function FetchChaptersSinglePageCSS(this: MangaScraper, manga: Mang
     const data = await FetchCSS<HTMLAnchorElement>(request, query);
     return data.map(element => {
         const { id, title } = extractor.call(this, element, uri);
-        return new Chapter(this, manga, id, title.replace(manga.Title, '').trim() || manga.Title);
+        return new Chapter(this, manga, id, title.replace(manga.Title, '').trim() || manga.Title).WithRow(element.closest('div.element') ?? element);
     });
 }
 

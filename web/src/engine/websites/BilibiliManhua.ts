@@ -114,13 +114,8 @@ export default class extends DecoratableMangaScraper {
         const { data: { ep_list } } = await this.#drm.FetchTwirp<APIChapters>(new URL(`/detail/mc${manga.Identifier}`, this.URI), 'ComicDetail', {
             comic_id: parseInt(manga.Identifier)
         });
-        return ep_list
-            .filter(entry => {
-                const available = entry.is_in_free || !entry.is_locked;
-                manga.ChapterAccess.set(entry.id.toString(), available ? 'viewable' : 'paid');
-                return available;
-            })
-            .map(entry => new Chapter(this, manga, entry.id.toString(), [entry.short_title, entry.title].join(' - ').trim()));
+        return ep_list.map(entry => new Chapter(this, manga, entry.id.toString(), [entry.short_title, entry.title].join(' - ').trim())
+            .WithMetadata(entry, entry.is_in_free || !entry.is_locked ? 'viewable' : 'paid'));
     }
 
     public override async FetchPages(chapter: Chapter): Promise<Page<PageParam>[]> {

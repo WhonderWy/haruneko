@@ -59,7 +59,7 @@ export class FlatManga extends DecoratableMangaScraper {
         for (let page = 1, run = true; run; page++) {
             init.body = `page=${page}`;
             const links = await FetchCSS<HTMLAnchorElement>(new Request(uri, init), queryChapters);
-            const chapters = links.map(link => new Chapter(this, manga, link.pathname, (link.title.trim() || link.text.trim()).replace(manga.Title, '').trim()));
+            const chapters = links.map(link => new Chapter(this, manga, link.pathname, (link.title.trim() || link.text.trim()).replace(manga.Title, '').trim()).WithRow(link));
             chapterList.isLastItemDifferentFromNonEmpty(chapters) ? chapterList.push(...chapters) : run = false;
         }
         return chapterList;

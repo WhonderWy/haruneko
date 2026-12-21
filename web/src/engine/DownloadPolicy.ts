@@ -1,4 +1,5 @@
 import { Observable } from './Observable';
+import type { IndicatorRules } from './ChapterIndicators';
 import { Store, type StorageController } from './StorageController';
 import type { MediaChild, MediaContainer } from './providers/MediaPlugin';
 
@@ -59,6 +60,7 @@ type Health = {
 };
 type Channel = 'list' | 'media';
 export type WebsitePolicy = {
+    indicators?: IndicatorRules;
     manual?: boolean; paused?: boolean; cooldown?: number; parallel?: number; sequential?: boolean;
     limitedUntil?: number; list?: Health; media?: Health;
 };

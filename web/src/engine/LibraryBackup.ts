@@ -1,5 +1,6 @@
 import { defaults, type DownloadPolicy, type HistoryItem, type SeriesPolicy, type WebsitePolicy } from './DownloadPolicy';
 import { InteractiveFileContentProvider } from './InteractiveFileContentProvider';
+import { validRules } from './ChapterIndicators';
 import type { BookmarkPlugin } from './providers/BookmarkPlugin';
 import { Key } from './SettingsGlobal';
 import type { SettingsManager } from './SettingsManager';
@@ -42,6 +43,7 @@ function validate(data: Backup) {
         || typeof p.paused !== 'boolean') throw new Error('Invalid download preference');
     for (const site of Object.values(data.sites)) {
         if (!fields(site, [], ['limitedUntil'], ['paused', 'manual', 'sequential'])
+            || site.indicators !== undefined && !validRules(site.indicators)
             || !integer(site.cooldown ?? 0, 0, 365) || !integer(site.parallel ?? 1, 1, 8)) throw new Error('Invalid website preference');
         for (const health of [site.list, site.media]) {
             if (health !== undefined && !fields(health, ['reason', 'firstSeries'], ['until', 'since', 'success', 'failures', 'suspendedAt', 'recovered'], ['multiple'])) throw new Error('Invalid website history');

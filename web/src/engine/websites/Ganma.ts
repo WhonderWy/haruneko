@@ -104,7 +104,7 @@ export default class extends DecoratableMangaScraper {
             for (let run = true, after = undefined; run;) {
                 const { magazine: { storyInfos: { edges, pageInfo: { endCursor, hasNextPage } } } } = await this.FetchAPI<APIMagazine>('storyInfoList',
                     { magazineIdOrAlias: magazineId, first: 100, after }, 'acd460c52a231029d09e1ccca0aa06b99ae8163d5edff661cd64984ebb6dc4c3', !isWebOnlySensitive);
-                const chapters = edges.map(({ node: { storyId, title, subtitle } }) => new Chapter(this, manga, storyId, [title, subtitle].join(' ').trim()));
+                const chapters = edges.map(({ node }) => new Chapter(this, manga, node.storyId, [node.title, node.subtitle].join(' ').trim()).WithMetadata(node));
                 yield* chapters;
                 after = endCursor;
                 run = hasNextPage;

@@ -194,14 +194,14 @@ export default class extends DecoratableMangaScraper {
                 // Grab chapters
                 const { groups } = await FetchProto<TitleChapterListViewV3>(new Request(new URL(`./v3/title_chapter_list?os=browser&title_id=${mangaId}`, this.apiURL)), protoTypes, 'Zebrack.TitleChapterListViewV3');
                 const chapters = !groups ? [] : groups.reduce((chaptersAccumulator: Chapter[], currentGroup) => {
-                    const groupChapters = currentGroup.chapters.map(({ id, mainName }) => new Chapter(this, manga, `chapter/${id}`, this.ReplaceNotEmpty(mainName, manga.Title)));
+                    const groupChapters = currentGroup.chapters.map(entry => new Chapter(this, manga, `chapter/${entry.id}`, this.ReplaceNotEmpty(entry.mainName, manga.Title)).WithMetadata(entry));
                     chaptersAccumulator.push(...groupChapters);
                     return chaptersAccumulator;
                 }, []);
 
                 // Grab volumes
                 const { volumeListView: { volumes } } = await FetchProto<ZebrackResponse>(new Request(new URL(`./browser/title_volume_list?os=browser&title_id=${mangaId}`, this.apiURL)), protoTypes, this.responseRootType);
-                const mangaVolumes = volumes.map(({ volumeId, volumeName }) => new Chapter(this, manga, `volume/${volumeId}`, this.ReplaceNotEmpty(volumeName, manga.Title)));
+                const mangaVolumes = volumes.map(entry => new Chapter(this, manga, `volume/${entry.volumeId}`, this.ReplaceNotEmpty(entry.volumeName, manga.Title)).WithMetadata(entry));
                 return [...chapters.reverse(), ...mangaVolumes.reverse()];
             }
 
@@ -212,7 +212,7 @@ export default class extends DecoratableMangaScraper {
                 //fetch all years
                 const promises = years.map(async (year: number) => {
                     const { magazineBacknumberView: { issues } } = await FetchProto<ZebrackResponse>(new Request(new URL(`./browser/magazine_backnumbers?os=browser&magazine_id=${mangaId}&year=${year}`, this.oldApiUrl)), protoTypes, this.responseRootType);
-                    return !issues ? [] : issues.map(({ issueId, issueName }) => new Chapter(this, manga, `${mangaType}/${issueId}`, this.ReplaceNotEmpty(issueName, manga.Title)));
+                    return !issues ? [] : issues.map(entry => new Chapter(this, manga, `${mangaType}/${entry.issueId}`, this.ReplaceNotEmpty(entry.issueName, manga.Title)).WithMetadata(entry));
                 });
                 return (await Promise.all(promises)).flat();
             }
