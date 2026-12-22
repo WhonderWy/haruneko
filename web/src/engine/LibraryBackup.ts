@@ -61,7 +61,7 @@ function validate(data: Backup) {
             || ![FlagType.Viewed, FlagType.Current].includes(flag.kind))) throw new Error('Invalid reading flags');
     }
     for (const row of data.history) {
-        if (!integer(row?.time) || typeof row.result !== 'string' || !fields(row, ['site', 'series', 'chapter', 'detail'], [])) throw new Error('Invalid history');
+        if (!integer(row?.time) || typeof row.result !== 'string' || !fields(row, ['site', 'series', 'chapter', 'detail', 'url'], [])) throw new Error('Invalid history');
     }
 }
 
@@ -75,7 +75,7 @@ export class LibraryBackup {
             version: 1, bookmarks: await this.storage.LoadPersistent(Store.Bookmarks), flags: {},
             settings: Object.fromEntries(portable.map(key => [key, this.settings.OpenScope().Get(key)?.Value])),
             policy: this.policy.settings, series: this.policy.series, sites: structuredClone(this.policy.sites),
-            history: this.policy.history.map(({ time, site, series, chapter, result }) => ({ time, site, series, chapter, result }))
+            history: this.policy.history.map(({ time, site, series, chapter, result, url }) => ({ time, site, series, chapter, result, url }))
         };
         // Connector and filesystem errors may contain signed URLs or native paths.
         for (const site of Object.values(data.sites)) {

@@ -102,11 +102,14 @@
 
 <div id="downloadmanager">
     <header>
-        <DownloadAll />
         <div class="actions">
+            <DownloadAll inline />
             <button onclick={() => manager.Control(paused ? 'resume' : 'pause')}>{paused ? 'Resume all' : 'Pause all'}</button>
-            <button disabled={!!report && !report.finished} onclick={() => auto.Run('check')}>Check for updates</button>
-            {#if report?.finished}<span>Last check {new Date(report.finished).toLocaleString()}</span>{/if}
+            <span class="divider" aria-hidden="true"></span>
+            <span class="checkgroup">
+                <button class="check" disabled={!!report && !report.finished} title="Refresh chapter lists only — queues nothing" onclick={() => auto.Run('check')}>Check for updates</button>
+                {#if report?.finished}<span class="lastcheck">Last check {new Date(report.finished).toLocaleString()}</span>{/if}
+            </span>
         </div>
         <div class="actions">
             <progress aria-label="Chapters completed" max={queue.total || 1} value={counts.completed}></progress>
@@ -153,7 +156,7 @@
             {/each}
         {/if}
         <DownloadWebsites active={tab === 'Websites'} {now} {revision} />
-        <DownloadDashboard {tab} {failures} {revision} {report} {counts} />
+        <DownloadDashboard {tab} {failures} {revision} {report} {counts} onTab={select} />
     </div>
     {#if taskerror}
         <aside id="taskerrors">
@@ -173,6 +176,10 @@
     #downloadmanager { height: 68vh; display: flex; flex-direction: column; overflow-wrap: anywhere; font-size: .875rem; }
     header { max-height: 40%; overflow: auto; flex-shrink: 0; }
     .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
+    .divider { align-self: stretch; width: 1px; margin: .25rem 0; background: var(--cds-border-strong, #888); }
+    .checkgroup { display: inline-flex; align-items: center; gap: .5rem; }
+    .check { background: transparent; border: 1px dashed var(--cds-border-strong, #888); }
+    .lastcheck { color: var(--cds-text-secondary); font-size: .8rem; }
     [role=tablist] { display: flex; flex: none; overflow-x: auto; border-bottom: 1px solid var(--cds-border-subtle); }
     [role=tab] { flex: 1 0 auto; border: none; border-bottom: 3px solid transparent; padding: .75rem; }
     [role=tab][aria-selected=true] { border-color: var(--cds-link-primary, #78a9ff); font-weight: 600; }

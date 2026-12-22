@@ -11,7 +11,11 @@ oldest, newest, second oldest, second newest, and so on. For example, if only ch
 The chapter list and manual selections keep their usual order. Existing downloads, queued chapters,
 cooldowns, suspended sources and suspended series are skipped. **Stop scan** leaves queued jobs in place.
 Open **Downloads → Failures** and expand **Last Download ALL** to see separate series and chapter totals.
-Choose a skip or failure reason to see the affected entries.
+Choose a skip or failure reason to see the affected entries. Skipped chapters that cannot be
+downloaded (paid, login required, region restricted, unreleased, removed, or matched by a
+website indicator) are recorded in History with their page URL; use **View log** to jump to the
+entry. Skips never count toward website suspension. **Check for updates** sits separately in the
+Downloads header: it refreshes chapter lists only and queues nothing.
 
 Open **Downloads** at the bottom of the window. In **Queue**, expand a series to pause, retry,
 remove or move a chapter to the front. Large lists have **Previous** and **Next** controls.
@@ -27,7 +31,10 @@ to read the full text. These details are separate from the chapter title and fil
 Look for **有料** (paid), **要ログイン** (login required), **未公開** (unreleased),
 **公開終了** (no longer available) or **閲覧制限** (restricted). Restricted chapters remain
 visible but batch actions skip them, including repairs. **閲覧可否不明** means access is unknown.
-Unknown chapters can be tried on a first download. A free offer alone does not clear a retry hold.
+Unknown chapters can be tried on a first download. If that attempt shows the chapter is paid or
+otherwise restricted, other chapters with the same row text (ignoring chapter name and number)
+are skipped in later batch runs until a fresh list or a manual retry shows otherwise.
+A free offer alone does not clear a retry hold.
 
 1. In Classic, open **Downloads → Check for updates** to load your bookmarked series.
 2. Open **Indicators → Indicator Inspector** and choose a website. Counts and examples come from loaded
@@ -42,6 +49,9 @@ Unknown chapters can be tried on a first download. A free offer alone does not c
    manual pauses and retry holds.
 
 **Last Download ALL** and **Chapter failures** show the relevant text and matched rule where available.
+Each entry links to its History log entry and, where the page URL can be derived, to the chapter
+page. **Screenshot** captures the chapter link in its rendered page context on demand; the image
+is shown only in the detail view and is not saved.
 
 ## Schedule checks and downloads
 

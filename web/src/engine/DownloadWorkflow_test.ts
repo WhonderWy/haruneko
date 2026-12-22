@@ -3,7 +3,7 @@ import JSZip from 'jszip';
 import { AutoDownloadScheduler, deferList, due, nextCheck } from './AutoDownloadScheduler';
 import { assess, failureRecord, recordOutcome, reviewFailure } from './DownloadRecovery';
 import { DownloadManager, downloadKey, pincerOrder } from './DownloadManager';
-import { chapterDisplay, indicator, inspectIndicators, validRules } from './ChapterIndicators';
+import { chapterDisplay, indicator, inspectIndicators, pageUrl, rowSignature, validRules } from './ChapterIndicators';
 import { DownloadPages, validateImage } from './DownloadPages';
 import { classify, Day, defaults, DownloadPolicy, inWindow, retryTime } from './DownloadPolicy';
 import { DownloadScheduler } from './DownloadScheduler';
@@ -168,6 +168,32 @@ describe('website incidents and parser review', () => {
         const batch = assess(entries, new Set(['1']));
         expect(recordOutcome(batch, entries[0], 'parser')).toContain('All 1 viewable chapters failed');
         expect(recordOutcome(batch, entries[0], 'parser')).toBeUndefined();
+    });
+
+    it('infers access from identical row signatures and keeps skips out of suspension', async () => {
+        const a = chapter('inf-a'); a.Row = { text: 'Chapter inf-a LOCKED-EXAMPLE', labels: ['LOCKED-EXAMPLE'] };
+        const b = chapter('inf-b'); b.Row = { text: 'Chapter inf-b LOCKED-EXAMPLE', labels: ['LOCKED-EXAMPLE'] };
+        const bare = chapter('inf-bare'); bare.Row = { text: 'Chapter inf-bare', labels: [] };
+        expect(rowSignature(a)).toBe(rowSignature(b));
+        expect(rowSignature(bare)).toBeUndefined();
+        expect(pageUrl('https://example.test/', '/manga/1')).toBe('https://example.test/manga/1');
+        expect(pageUrl('https://example.test/', '12345')).toBeUndefined();
+        const { manager } = await fixture();
+        manga.ChapterAccess.set('inf-a', 'paid');
+        try {
+            manager.LearnFromEntries([a, b]);
+            expect(manager.Inferred(b)).toMatchObject({ access: 'paid', source: 'inf-a' });
+            expect(manager.Restriction(b)).toBe('paid');
+            const c = chapter('inf-c'); c.Row = { text: 'Chapter inf-c 無料', labels: ['無料'] };
+            const result = await manager.EnqueueWithOptions([a, b, c], { entries: [a, b, c] });
+            expect(result).toMatchObject({ accepted: 1, skipped: { paid: 2 } });
+            expect(manager.Policy.Status('site')).toBe('healthy');
+            expect(manager.Policy.history.filter(item => item.result.endsWith(' suspended'))).toEqual([]);
+            const batch = assess([chapter('s1'), chapter('s2')], new Set(['s1', 's2']));
+            expect(recordOutcome(batch, chapter('s1'), 'paid')).toBeUndefined();
+            expect(recordOutcome(batch, chapter('s2'), 'region restricted')).toBeUndefined();
+            expect(assess([chapter('s1'), chapter('s2')], new Set(['s1']))).toBeUndefined();
+        } finally { manga.ChapterAccess.delete('inf-a'); }
     });
 
     it('uses distinct series for partial failures and offers only the recovered outage for retry', async () => {

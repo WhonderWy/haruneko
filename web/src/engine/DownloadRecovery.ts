@@ -1,13 +1,13 @@
 import type { Chapter, ChapterAccess } from './providers/MangaPlugin';
 import type { DownloadPolicy, classify } from './DownloadPolicy';
-import type { ChapterRow } from './ChapterIndicators';
+import { chapterPageUrl, type ChapterRow } from './ChapterIndicators';
 
 type Reason = ReturnType<typeof classify>;
 export type Failure = {
     site: string; series: string; title: string; chapter: string; id: string;
     reason: Reason; revision?: string; reviewed?: string; access?: ChapterAccess;
     consecutive404: number; incident?: number; hold?: 'Unavailable' | 'Needs review';
-    retry?: boolean; exhausted?: boolean;
+    retry?: boolean; exhausted?: boolean; url?: string;
     row?: ChapterRow; explicit?: boolean;
 };
 
@@ -26,6 +26,7 @@ export function failureRecord(chapter: Chapter, reason: Reason, policy: Download
         site: plugin.Identifier, series: chapter.Parent.Identifier, title: chapter.Parent.Title,
         id: chapter.Identifier, chapter: chapter.Title, reason, consecutive404, access,
         row: chapter.Row, explicit: chapter.Parent.ChapterAccess.has(chapter.Identifier),
+        url: chapterPageUrl(chapter),
         revision: plugin.ParserRevision, reviewed: plugin.ParserRevision,
         exhausted,
         hold: unavailable ? 'Unavailable' : reason === 'parser' || access === 'unknown' || exhausted ? 'Needs review' : undefined,

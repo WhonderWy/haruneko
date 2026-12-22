@@ -6,7 +6,8 @@
     import type { DownloadQueue } from '../stores/DownloadQueue.svelte';
     import { InteractiveFileContentProvider } from '../../../engine/InteractiveFileContentProvider';
     import { CreateRemoteProcedureCallContract } from '../../../engine/platform/RemoteProcedureCallContract';
-    import { accessLabels } from '../../../engine/ChapterIndicators';
+    import { accessLabels, pageUrl } from '../../../engine/ChapterIndicators';
+    import { FetchWindowScreenshot } from '../../../engine/platform/FetchProvider';
     import DownloadPages from './DownloadPages.svelte';
     import IndicatorInspector from './IndicatorInspector.svelte';
     import SettingsModal from './settings/SettingsModal.svelte';
@@ -21,10 +22,27 @@
     const defaultDays = scope.Get<Numeric>(Key.DownloadScheduleInterval);
     const { Path: path, Directory: folder } = HakuNeko.MediaFolder;
     const command = scope.Get<Text>(Key.PostCommand);
-    let { tab, failures, revision, report, counts }: {
+    let { tab, failures, revision, report, counts, onTab }: {
         tab: string; failures: typeof manager.Failures; revision: number;
-        report: typeof auto.Report.Value; counts: DownloadQueue['counts'];
+        report: typeof auto.Report.Value; counts: DownloadQueue['counts']; onTab: (tab: string) => void;
     } = $props();
+    let screenshots = $state<Record<string, string>>({});
+    let capturing = $state('');
+    function viewLog(site: string, series: string, chapter?: string) {
+        query = [site, series, chapter].filter(Boolean).join(' ');
+        showHistory = true;
+        historyPage = 0;
+        onTab('Settings & History');
+    }
+    async function capture(site: string, series: string, chapterId: string, key: string) {
+        const plugin = HakuNeko.PluginController.WebsitePlugins.find(p => p.Identifier === site);
+        const url = plugin ? pageUrl(plugin.URI, series) : undefined;
+        if (!url) { message = 'No page URL available for this chapter.'; return; }
+        capturing = key;
+        try { screenshots[key] = await FetchWindowScreenshot(new Request(url), chapterId); }
+        catch (error) { message = `Screenshot unavailable: ${error}`; }
+        finally { capturing = ''; }
+    }
     let refresh = $state(0);
     let message = $state('');
     let query = $state('');
@@ -199,9 +217,14 @@
             <DownloadPages count={skipped.length} bind:page={skipPage} label="Skipped items" />
             <ul>
                 {#each skipped.slice(skipPage * 50, (skipPage + 1) * 50) as row}
-                    <li>{row.site} · {row.series} {row.chapter || ''} · {row.reason}
+                    <li>{row.site} · {row.series} {row.chapter || ''} · <strong>{row.reason}</strong>
                         {#if row.indicator} · <strong>{row.indicator}</strong>{/if}
+                        {#if row.inferred} · <em>{row.inferred}</em>{/if}
                         {#if row.text}<p>{row.text}</p>{/if}
+                        <p>
+                            {#if row.url}<a href={row.url} target="_blank" rel="noreferrer">Open page</a>{/if}
+                            <button onclick={() => viewLog(row.site, row.series, row.chapter)}>View log</button>
+                        </p>
                     </li>
                 {/each}
             </ul>
@@ -239,6 +262,12 @@
                         {:else if !match}
                             <p>{row.retry ? 'Ready after parser review' : `Retry eligible ${format(entry.nextAttempt)}`}</p>
                         {/if}
+                        <p>
+                            {#if row.url}<a href={row.url} target="_blank" rel="noreferrer">Open page</a>{/if}
+                            <button onclick={() => viewLog(row.site, row.series, row.chapter)}>View log</button>
+                            <button disabled={capturing === entry.key} onclick={() => capture(row.site, row.series, row.id, entry.key)}>{capturing === entry.key ? 'Capturing…' : 'Screenshot'}</button>
+                        </p>
+                        {#if screenshots[entry.key]}<img src={screenshots[entry.key]} alt={`Screenshot of ${row.chapter} on ${row.site}`} />{/if}
                     </div>
                     <button aria-label={`Retry ${row.title} ${row.chapter} on ${row.site}`} onclick={() => act(() => manager.RetryChapter(entry.key))}>Retry</button>
                 </li>
@@ -285,7 +314,9 @@
         <label>Search history<input type="search" bind:value={query} /></label>
         <DownloadPages count={history.length} bind:page={historyPage} label="History" />
         <ol>{#each history.slice(historyPage * 50, (historyPage + 1) * 50) as row}
-            <li>{format(row.time)} · {row.site} · {row.series} {row.chapter} · {row.result} {row.detail || ''}</li>
+            <li>{format(row.time)} · {row.site} · {row.series} {row.chapter} · {row.result} {row.detail || ''}
+                {#if row.url} · <a href={row.url} target="_blank" rel="noreferrer">Open page</a>{/if}
+            </li>
         {/each}</ol>
         {/if}
     </details>
@@ -384,5 +415,6 @@
     ul, ol { margin-top: .5rem; }
     li { padding: .3rem; }
     .failure { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-block: .6rem; border-bottom: 1px solid var(--cds-border-subtle, #888); }
+    .failure img { display: block; max-width: 100%; border: 1px solid var(--cds-border-strong, #888); margin-top: .5rem; }
     .failure p { margin: 0; }
 </style>
