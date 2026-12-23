@@ -120,7 +120,6 @@ const patterns = [
     '*://www.facebook.com/plugins/like.php*',
     '*://www.facebook.net/*/plugins/comments.php*',
     '*://www.facebook.net/plugins/like.php*',
-    '*://www.googletagmanager.com/*',
     '*://www.highperformanceformat.com/*',
     '*://zipcrypticbroadsheet.com/*',
 ];
