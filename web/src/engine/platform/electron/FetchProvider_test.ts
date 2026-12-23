@@ -70,6 +70,13 @@ describe('FetchProvider', () => {
 
     describe('Request', () => {
 
+        it('Should only expose explicit HTTP(S) referrers', () => {
+            new TestFixture().CreateTestee().Initialize({} as FeatureFlags);
+            expect(new Request('https://comic-walker.com/').referrer).toBeUndefined();
+            expect(new Request('https://comic-walker.com/', { referrer: 'about:client' }).referrer).toBeUndefined();
+            expect(new Request('https://comic-walker.com/', { referrer: 'https://example.com/page' }).referrer).toBe('https://example.com/page');
+        });
+
         it('Should add prefix for unsupported fetch API headers', async () => {
             new TestFixture().CreateTestee().Initialize({} as FeatureFlags);
             const request = new Request('http://hakuneko.app/', {

@@ -3,6 +3,7 @@ import { Observable, type IObservable } from '../../Observable';
 import type { IRemoteBrowserWindow } from '../RemoteBrowserWindow';
 import { GetIPC } from './InterProcessCommunication';
 import { Channels } from '../../../../../app/electron/src/ipc/InterProcessCommunicationChannels';
+import { NormalizeReferrer } from '../../../../../app/src/Referrer';
 
 export default class RemoteBrowserWindow implements IRemoteBrowserWindow {
 
@@ -79,15 +80,22 @@ export default class RemoteBrowserWindow implements IRemoteBrowserWindow {
 
         const loadOptions: LoadURLOptions = {
             userAgent: navigator.userAgent,
-            httpReferrer: request.referrer,
         };
+        const referrer = NormalizeReferrer(request.referrer);
+        if (referrer) loadOptions.httpReferrer = referrer;
 
         // NOTE: Keep in mind that forbidden headers are concealed with the prefix 'X-FetchAPI-'
         if(request.headers) loadOptions.extraHeaders = Array.from(request.headers, ([key, value]) => `${key}: ${value}`).join('\n');
         // TODO: Add body for POST request e.g., in case of submitting a form ...
         // if(/^POST$/i.test(request.method)) loadOptions.postData = ... // Array<(UploadRawData) | (UploadFile)>;
 
-        await this.ipc.Invoke(Channels.RemoteBrowserWindowController.LoadURL, this.windowID, request.url, JSON.stringify(loadOptions));
+        try {
+            await this.ipc.Invoke(Channels.RemoteBrowserWindowController.LoadURL, this.windowID, request.url, JSON.stringify(loadOptions));
+        } catch (error) {
+            await this.Close().catch(() => { /* ignore cleanup errors */ });
+            this.windowID = Number.NaN;
+            throw error;
+        }
     }
 
     public async Close(): Promise<void> {

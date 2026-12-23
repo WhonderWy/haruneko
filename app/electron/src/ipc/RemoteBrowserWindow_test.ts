@@ -2,10 +2,11 @@ import { vi, describe, it, expect } from 'vitest';
 import type { IPC } from './InterProcessCommunication';
 import { Channels } from './InterProcessCommunicationChannels';
 import { RemoteBrowserWindowController } from './RemoteBrowserWindow';
-import { session } from 'electron';
+import { BrowserWindow, session } from 'electron';
 
 vi.mock('electron', () => ({
-    session: { defaultSession: { setProxy: vi.fn(), closeAllConnections: vi.fn() } }
+    session: { defaultSession: { setProxy: vi.fn(), closeAllConnections: vi.fn() } },
+    BrowserWindow: { fromId: vi.fn() }
 }));
 
 class TestFixture {
@@ -20,6 +21,40 @@ class TestFixture {
 }
 
 describe('RemoteBrowserWindowController', () => {
+    describe('LoadURL', () => {
+        function Handler() {
+            const Handle = vi.fn();
+            new RemoteBrowserWindowController({ Handle } as unknown as IPC);
+            return Handle.mock.calls.find(([channel]) => channel === Channels.RemoteBrowserWindowController.LoadURL)![1] as (windowID: number, url: string, options: string) => Promise<void>;
+        }
+
+        function MockWindow() {
+            const loadURL = vi.fn().mockResolvedValue(undefined);
+            vi.mocked(BrowserWindow.fromId).mockReturnValue({ loadURL } as unknown as BrowserWindow);
+            return loadURL;
+        }
+
+        it('removes synthetic and invalid referrers before loading', async () => {
+            const loadURL = MockWindow();
+            const load = Handler();
+            for (const httpReferrer of [undefined, '', 'about:client', 'about:blank', '/relative', 'javascript:alert(1)']) {
+                await load(1, 'https://comic-walker.com/', JSON.stringify({ userAgent: 'Test', httpReferrer }));
+                const options = loadURL.mock.lastCall![1];
+                expect(options).toEqual({ userAgent: 'Test' });
+                expect(options).not.toHaveProperty('httpReferrer');
+            }
+        });
+
+        it('forwards valid HTTP(S) referrers', async () => {
+            const loadURL = MockWindow();
+            const load = Handler();
+            await load(1, 'https://comic-walker.com/', JSON.stringify({ httpReferrer: 'https://example.com/page' }));
+            expect(loadURL).toHaveBeenLastCalledWith('https://comic-walker.com/', { httpReferrer: 'https://example.com/page' });
+            await load(1, 'http://example.com/', JSON.stringify({ httpReferrer: 'http://example.org' }));
+            expect(loadURL).toHaveBeenLastCalledWith('http://example.com/', { httpReferrer: 'http://example.org/' });
+        });
+    });
+
     describe('SetProxy', () => {
         function Handler() {
             vi.clearAllMocks();

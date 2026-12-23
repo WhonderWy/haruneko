@@ -1,10 +1,11 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { BrowserWindow, session, type BrowserWindowConstructorOptions } from 'electron';
+import { BrowserWindow, session, type BrowserWindowConstructorOptions, type LoadURLOptions } from 'electron';
 import type { IPC } from './InterProcessCommunication';
 import { Channels } from './InterProcessCommunicationChannels';
 import { ParseProxyConfig, ProxyURL } from '../../../src/ProxyConfig';
+import { NormalizeReferrer } from '../../../src/Referrer';
 
 export class RemoteBrowserWindowController {
 
@@ -80,7 +81,14 @@ export class RemoteBrowserWindowController {
     }
 
     private async LoadURL(windowID: number, url: string, options: string): Promise<void> {
-        await this.FindWindow(windowID).loadURL(url, JSON.parse(options));
+        const loadOptions = JSON.parse(options) as LoadURLOptions;
+        const referrer = NormalizeReferrer(loadOptions.httpReferrer);
+        if (referrer) {
+            loadOptions.httpReferrer = referrer;
+        } else {
+            delete loadOptions.httpReferrer;
+        }
+        await this.FindWindow(windowID).loadURL(url, loadOptions);
     }
 
     private appliedProxy: string | undefined = '';

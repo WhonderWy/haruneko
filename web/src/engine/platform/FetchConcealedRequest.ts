@@ -1,3 +1,5 @@
+import { NormalizeReferrer } from '../../../../app/src/Referrer';
+
 export const FetchApiSupportedPrefix = 'X-FetchAPI-';
 export const ConcealedCookieHeaderName = `${FetchApiSupportedPrefix}Cookie`;
 
@@ -25,7 +27,7 @@ export class FetchConcealedRequest extends Request {
     constructor(input: URL | RequestInfo, init?: RequestInit) {
         if (init?.headers) init.headers = FetchConcealedRequest.#ConcealHeaders(init.headers);
         super(input, init);
-        this.#referrer = init?.referrer ?? undefined;
+        this.#referrer = NormalizeReferrer(init?.referrer);
     }
 
     static #ConcealHeaders(init: HeadersInit): Headers {

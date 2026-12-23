@@ -593,7 +593,11 @@ export abstract class FetchProvider {
                     reject(error);
                 }
             });
-            win.Open(request, false, '');
+            win.Open(request, false, '').catch(async error => {
+                ClearTimeout(await cancellation);
+                await destroy();
+                reject(error);
+            });
         });
     }
 
@@ -666,7 +670,11 @@ export abstract class FetchProvider {
             });
 
             invocations.push({ name: 'Open', info: `Request URL: ${request.url}` });
-            win.Open(request, this.featureFlags.VerboseFetchWindow.Value, preload);
+            win.Open(request, this.featureFlags.VerboseFetchWindow.Value, preload).catch(async error => {
+                ClearTimeout(await cancellation);
+                await destroy();
+                reject(error);
+            });
         });
     }
 }
