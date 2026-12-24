@@ -1,22 +1,36 @@
 <script lang="ts">
     import { onMount, tick } from 'svelte';
-    import { CopyButton } from 'carbon-components-svelte';
+    import { Button, CopyButton } from 'carbon-components-svelte';
+    import Clean from 'carbon-icons-svelte/lib/Clean.svelte';
+    import CopyLink from 'carbon-icons-svelte/lib/CopyLink.svelte';
+    import DocumentImport from 'carbon-icons-svelte/lib/DocumentImport.svelte';
+    import RetryFailed from 'carbon-icons-svelte/lib/RetryFailed.svelte';
+    import TrashCan from 'carbon-icons-svelte/lib/TrashCan.svelte';
     import { Status, type DownloadTask } from '../../../engine/DownloadTask';
     import type { DownloadQueue } from '../stores/DownloadQueue.svelte';
+    import { UiState } from '../stores/UiState.svelte';
     import DownloadAll from './DownloadAll.svelte';
     import DownloadDashboard from './DownloadDashboard.svelte';
     import DownloadManagerTask from './DownloadManagerTask.svelte';
     import DownloadPages from './DownloadPages.svelte';
     import DownloadWebsites from './DownloadWebsites.svelte';
+    import MultiURLImportModal from './MultiURLImportModal.svelte';
     import { needsAttention, websiteStates } from './WebsiteHealth';
 
-    let { queue }: { queue: DownloadQueue } = $props();
+    let { queue, onClearFinished, onRetryFailed, onDeleteAll }: {
+        queue: DownloadQueue;
+        onClearFinished: () => void;
+        onRetryFailed: () => void;
+        onDeleteAll: () => void;
+    } = $props();
     const manager = HakuNeko.DownloadManager;
     const policy = manager.Policy;
     const auto = HakuNeko.AutoDownloadScheduler;
     const tabs = ['Queue', 'Websites', 'Failures', 'Library', 'Indicators', 'Settings & History'] as const;
     type Tab = typeof tabs[number];
-    let tab = $state<Tab>('Queue');
+    let tab = $state<Tab>((tabs as readonly string[]).includes(UiState.downloadTab) ? UiState.downloadTab as Tab : 'Queue');
+    let addMediaOpen = $state(false);
+    let isMultiURLModalOpen = $state(false);
     let panel: HTMLDivElement;
     const positions = new Map<Tab, number>();
     let taskerror = $state<DownloadTask>();
@@ -83,6 +97,7 @@
         positions.set(tab, panel.scrollTop);
         taskerror = undefined;
         tab = next;
+        UiState.setDownloadTab(next);
         await tick();
         panel.scrollTop = positions.get(next) ?? 0;
     }
@@ -100,18 +115,29 @@
     }
 </script>
 
+<MultiURLImportModal bind:isModalOpen={isMultiURLModalOpen} />
 <div id="downloadmanager">
     <header>
-        <div class="actions">
+        <div class="toolbar">
+            <div class="menuwrap">
+                <button class="dm-btn" aria-haspopup="menu" aria-expanded={addMediaOpen} onclick={() => addMediaOpen = !addMediaOpen}>Add media</button>
+                {#if addMediaOpen}
+                    <div class="menu" role="menu">
+                        <button role="menuitem" onclick={() => { addMediaOpen = false; document.dispatchEvent(new Event('media-paste-url')); }}><CopyLink size={16} /> Paste media link</button>
+                        <button role="menuitem" onclick={() => { addMediaOpen = false; isMultiURLModalOpen = true; }}><DocumentImport size={16} /> Import multiple URLs</button>
+                    </div>
+                {/if}
+            </div>
             <DownloadAll inline />
-            <button onclick={() => manager.Control(paused ? 'resume' : 'pause')}>{paused ? 'Resume all' : 'Pause all'}</button>
+            <button class="dm-btn" onclick={() => manager.Control(paused ? 'resume' : 'pause')}>{paused ? 'Resume all' : 'Pause all'}</button>
+            <Button class="dm-btn icon" size="small" kind="ghost" icon={Clean} iconDescription="Clear finished tasks" on:click={onClearFinished} />
+            <Button class="dm-btn icon" size="small" kind="ghost" icon={RetryFailed} iconDescription="Retry failed tasks" on:click={onRetryFailed} />
+            <Button class="dm-btn icon" size="small" kind="danger-tertiary" icon={TrashCan} iconDescription="Delete all tasks" on:click={onDeleteAll} />
             <span class="divider" aria-hidden="true"></span>
-            <span class="checkgroup">
-                <button class="check" disabled={!!report && !report.finished} title="Refresh chapter lists only — queues nothing" onclick={() => auto.Run('check')}>Check for updates</button>
-                {#if report?.finished}<span class="lastcheck">Last check {new Date(report.finished).toLocaleString()}</span>{/if}
-            </span>
+            <button class="dm-btn" disabled={!!report && !report.finished} title="Refresh chapter lists only — queues nothing" onclick={() => auto.Run('check')}>Check for updates</button>
+            {#if report?.finished}<span class="lastcheck">Last check {new Date(report.finished).toLocaleString()}</span>{/if}
         </div>
-        <div class="actions">
+        <div class="statusline">
             <progress aria-label="Chapters completed" max={queue.total || 1} value={counts.completed}></progress>
             <span>{counts.downloading + counts.processing} active · {counts.queued} queued · {counts.paused} paused · {counts.completed} completed · {counts.failed} failed</span>
         </div>
@@ -173,12 +199,23 @@
 </div>
 
 <style>
-    #downloadmanager { height: 68vh; display: flex; flex-direction: column; overflow-wrap: anywhere; font-size: .875rem; }
-    header { max-height: 40%; overflow: auto; flex-shrink: 0; }
-    .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
+    #downloadmanager { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; font-size: .875rem; }
+    header { flex-shrink: 0; padding-bottom: .25rem; }
+    .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
+    .statusline { display: flex; align-items: center; gap: .75rem; }
+    .statusline progress { flex: 1; min-width: 8rem; }
+    .dm-btn { height: 2.25rem; padding: 0 .75rem; display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+        color: inherit; background: var(--cds-layer, #333); border: 1px solid var(--cds-border-strong, #888); cursor: pointer; }
+    :global(.dm-btn.icon) { width: 2.25rem; padding: 0; }
+    .dm-btn:hover:enabled { background: var(--cds-layer-hover, #555); }
+    .dm-btn:disabled { opacity: .55; cursor: default; }
+    #downloadmanager :global(.inline > button) { height: 2.25rem; padding: 0 .75rem; }
+    .menuwrap { position: relative; display: inline-flex; }
+    .menu { position: absolute; top: calc(100% + .25rem); left: 0; z-index: 10; display: flex; flex-direction: column; min-width: 14rem;
+        background: var(--cds-layer, #333); border: 1px solid var(--cds-border-strong, #888); }
+    .menu button { display: flex; align-items: center; gap: .5rem; height: 2.25rem; padding: 0 .75rem; color: inherit; background: transparent; border: none; cursor: pointer; text-align: left; }
+    .menu button:hover { background: var(--cds-layer-hover, #555); }
     .divider { align-self: stretch; width: 1px; margin: .25rem 0; background: var(--cds-border-strong, #888); }
-    .checkgroup { display: inline-flex; align-items: center; gap: .5rem; }
-    .check { background: transparent; border: 1px dashed var(--cds-border-strong, #888); }
     .lastcheck { color: var(--cds-text-secondary); font-size: .8rem; }
     [role=tablist] { display: flex; flex: none; overflow-x: auto; border-bottom: 1px solid var(--cds-border-subtle); }
     [role=tab] { flex: 1 0 auto; border: none; border-bottom: 3px solid transparent; padding: .75rem; }
@@ -186,13 +223,12 @@
     strong { margin-left: .4rem; border-radius: 1rem; padding: .1rem .4rem; background: var(--cds-support-warning, #f1c21b); color: #161616; }
     [role=tabpanel] { overflow: auto; flex: 1; padding: .5rem .25rem 1rem; }
     #downloadmanager :global(button:not(.bx--btn, .bx--copy-btn)) { cursor: pointer; }
-    #downloadmanager :global(nav button), .actions button, [role=tab], .series {
+    [role=tab], .series {
         color: inherit; background: var(--cds-layer, #333); min-height: 2rem;
     }
-    #downloadmanager :global(nav button), .actions button { border: 1px solid var(--cds-border-strong, #888); padding: .4rem .65rem; }
     #downloadmanager :global(button:disabled) { opacity: .55; cursor: default; }
     #downloadmanager :global(:focus-visible) { outline: 2px solid var(--cds-focus, #78a9ff); outline-offset: -2px; }
-    [role=tab]:hover, .actions button:hover:enabled, .series:hover { background: var(--cds-layer-hover, #555); }
+    [role=tab]:hover, .series:hover { background: var(--cds-layer-hover, #555); }
     .series { display: flex; gap: .5rem; flex-wrap: wrap; width: 100%; justify-content: space-between; text-align: left;
         border: none; padding: .75rem; margin-bottom: .25rem; }
     .bar { display: flex; width: 100%; height: .5rem; background: var(--cds-background-active); }

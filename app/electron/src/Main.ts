@@ -1,6 +1,6 @@
 import path from 'path';
 import fs from 'fs/promises';
-import { app, Menu, Tray } from 'electron';
+import { app, Menu, Tray, screen } from 'electron';
 import { Command } from 'commander';
 import { Logger } from './Logger';
 import { IPC } from './ipc/InterProcessCommunication';
@@ -13,6 +13,7 @@ import { RPCServer } from '../../src/rpc/Server';
 import { RemoteProcedureCallManager } from './ipc/RemoteProcedureCallManager';
 import { RemoteProcedureCallContract } from './ipc/RemoteProcedureCallContract';
 import { downloadOutput, verifyFolder } from '../../src/DownloadOutput';
+import { resolveWindowOptions, type WindowBounds } from '../../src/WindowSize';
 import { Channels } from './ipc/InterProcessCommunicationChannels';
 process.env['ELECTRON_DISABLE_SECURITY_WARNINGS'] = 'true';
 
@@ -57,12 +58,33 @@ async function SetupUserDataDirectory(manifest: Manifest): Promise<void> {
     }
 }
 
+const WindowStateFile = 'window-state.json';
+
+async function LoadWindowState(): Promise<unknown> {
+    try {
+        return JSON.parse(await fs.readFile(path.join(app.getPath('userData'), WindowStateFile), 'utf-8'));
+    } catch {
+        return undefined;
+    }
+}
+
+function SaveWindowState(win: ApplicationWindow) {
+    const bounds: WindowBounds = { ...win.getBounds(), maximized: win.isMaximized() };
+    void fs.writeFile(path.join(app.getPath('userData'), WindowStateFile), JSON.stringify(bounds)).catch(console.warn);
+}
+
 async function CreateApplicationWindow(): Promise<ApplicationWindow> {
+    const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+    const options = resolveWindowOptions(await LoadWindowState(), { width, height });
     const win = new ApplicationWindow({
         show: false,
-        width: 1280,
-        height: 800,
-        center: true,
+        width: options.width,
+        height: options.height,
+        x: options.centered ? undefined : options.x,
+        y: options.centered ? undefined : options.y,
+        center: options.centered,
+        minWidth: 640,
+        minHeight: 480,
         frame: false,
         transparent: true,
         //icon: path.join(process.env.VITE_PUBLIC, 'electron-vite.svg'),
@@ -77,6 +99,18 @@ async function CreateApplicationWindow(): Promise<ApplicationWindow> {
             preload: path.resolve(app.getAppPath(), 'preload.js'),
         },
     });
+
+    let saveTimer: NodeJS.Timeout | undefined;
+    const scheduleSave = () => {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => SaveWindowState(win), 250);
+    };
+    win.on('resize', scheduleSave);
+    win.on('move', scheduleSave);
+    win.on('maximize', scheduleSave);
+    win.on('unmaximize', scheduleSave);
+    win.on('close', () => SaveWindowState(win));
+    if (options.maximized) win.maximize();
 
     win.setMenuBarVisibility(false);
     if (process.env.HARUNEKO_TRAY === '1') {

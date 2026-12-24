@@ -139,4 +139,10 @@
     .label :global(button) {
         min-height: unset;
     }
+    .action { display: flex; align-items: center; gap: .5rem; }
+    .action button, .action :global(.bx--btn) {
+        height: 2.25rem; padding: 0 .75rem; display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+        color: inherit; background: var(--cds-layer, #333); border: 1px solid var(--cds-border-strong, #888); cursor: pointer;
+    }
+    .action :global(.bx--btn--ghost) { width: 2.25rem; padding: 0; }
 </style>

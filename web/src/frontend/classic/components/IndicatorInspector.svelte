@@ -1,5 +1,10 @@
 <script lang="ts">
+    import { ComboBox } from 'carbon-components-svelte';
     import { Chapter } from '../../../engine/providers/MangaPlugin';
+
+    function shouldFilterItem(item: { text: string }, value: string) {
+        return !value || item.text.toLowerCase().includes(value.toLowerCase());
+    }
     import type { Bookmark } from '../../../engine/providers/Bookmark';
     import { indicator, inspectIndicators, normalizeLabel, validRules, type IndicatorRules } from '../../../engine/ChapterIndicators';
 
@@ -72,17 +77,14 @@
 </script>
 
 {#if active}
-<details bind:open>
-    <summary>Indicator Inspector</summary>
+<section aria-label="Indicator Inspector">
+    <h3>Indicator Inspector</h3>
     {#if open}
     <p>Run Check for updates to load bookmarked chapters. Japanese status labels can exclude chapters from batches. Explicit website access takes priority.</p>
-    <label>Website
-        <select id="indicator-site" value={site} onchange={event => select(event.currentTarget.value)}>
-            <option value="">Choose a bookmarked website</option>
-            {#each [...sites] as [id, group]}
-                <option value={id}>{group[0].Parent.Title} ({group.length} series)</option>
-            {/each}
-        </select>
+    <label class="field">Website
+        <ComboBox id="indicator-site" size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
+            selectedId={site} on:select={event => select(event.detail.selectedId)}
+            items={[...sites].map(([id, group]) => ({ id, text: `${group[0].Parent.Title} (${group.length} series)` }))} />
     </label>
     {#if sites.has(site)}
         <p>{chapters.length} loaded chapters. Check a label to skip matches. Built-in rules match standalone labels. Custom rules match literal text anywhere in the row or its labels.</p>
@@ -114,18 +116,20 @@
         <p role="status">{message}</p>
     {/if}
     {/if}
-</details>
+</section>
 {/if}
 
 <style>
-    details { border-bottom: 1px solid var(--cds-border-subtle, #888); padding: .5rem 0; font-size: .875rem; }
-    summary { cursor: pointer; font-size: 1rem; font-weight: 600; padding: .35rem; }
+    section { font-size: .875rem; }
+    h3 { font-size: 1rem; font-weight: 600; padding: .35rem 0; }
     p { line-height: 1.5; font-size: .875rem; margin-block: .4rem; }
     form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
     form label { flex: 1 1 12rem; min-width: 0; }
-    button, select, form input { background: var(--cds-layer, #333); color: inherit; border: 1px solid var(--cds-border-strong, #888); padding: .4rem; }
-    select, form input { display: block; width: 100%; margin-top: .3rem; }
-    button { cursor: pointer; min-height: 2rem; }
+    button, form input { background: var(--cds-layer, #333); color: inherit; border: 1px solid var(--cds-border-strong, #888); padding: .4rem; }
+    form input { display: block; width: 100%; margin-top: .3rem; }
+    .field { display: block; }
+    .field :global(.bx--combo-box) { display: block; width: 100%; margin-top: .3rem; }
+    button { cursor: pointer; height: 2.25rem; padding: 0 .75rem; display: inline-flex; align-items: center; justify-content: center; gap: .4rem; }
     button:disabled { opacity: .55; cursor: default; }
     ul { max-height: 16rem; overflow: auto; margin-block: .6rem; }
     li { padding: .35rem; border-bottom: 1px solid var(--cds-border-subtle, #888); }

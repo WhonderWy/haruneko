@@ -120,6 +120,10 @@ export class HakuNeko {
         return this.#itemflagManager;
     }
 
+    public get StorageController(): StorageController {
+        return this.#storageController;
+    }
+
     public get DownloadManager(): DownloadManager {
         return this.#downloadManager;
     }

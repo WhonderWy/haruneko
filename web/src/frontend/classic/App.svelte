@@ -18,6 +18,22 @@
     // UI: Stores
     import { GlobalSettings, Settings } from './stores/Settings.svelte';
     import { Store as UI} from './stores/Stores.svelte';
+    import { UiState } from './stores/UiState.svelte';
+
+    function startSplitDrag(event: PointerEvent) {
+        const host = event.currentTarget as HTMLElement;
+        host.setPointerCapture(event.pointerId);
+        const move = (moveEvent: PointerEvent) => {
+            const rect = host.parentElement!.getBoundingClientRect();
+            UiState.setPanelRatio((moveEvent.clientX - rect.left) / rect.width);
+        };
+        const up = () => {
+            host.removeEventListener('pointermove', move);
+            host.removeEventListener('pointerup', up);
+        };
+        host.addEventListener('pointermove', move);
+        host.addEventListener('pointerup', up);
+    }
     import StartupGuide from './components/startupguide/StartupGuide.svelte';
     import Theme from './components/Theme.svelte';
 
@@ -52,8 +68,10 @@
 <Content
     id="hakunekoapp"
     class={Settings.ContentPanel.Value ? 'ui-mode-content' : 'ui-mode-download'}
+    style="--panel-ratio: {UiState.panelRatio}"
 >
     <MediaSelect />
+    <div id="Split" role="separator" aria-orientation="vertical" aria-label="Resize panels" onpointerdown={startSplitDrag}></div>
     <MediaItemSelect />
     {#if Settings.ContentPanel.Value}
         <div id="Content" transition:fade>
@@ -94,17 +112,24 @@
         margin-left: 3rem!important;
     }
     :global(.ui-mode-content) {
-        grid-template-columns: min-content min-content 1fr;
+        grid-template-columns: minmax(14rem, calc(var(--panel-ratio, .28) * 100%)) 6px minmax(18rem, 1fr) 1fr;
         grid-template-areas:
-            'Media Item Content'
-            'Bottom Bottom Content';
+            'Media Split Item Content'
+            'Bottom Bottom Bottom Content';
     }
     :global(.ui-mode-download) {
-        grid-template-columns: min-content min-content;
+        grid-template-columns: minmax(14rem, calc(var(--panel-ratio, .28) * 100%)) 6px minmax(18rem, 1fr);
         grid-template-areas:
-            'Media Item'
-            'Bottom Bottom';
+            'Media Split Item'
+            'Bottom Bottom Bottom';
     }
+    #Split {
+        grid-area: Split;
+        cursor: col-resize;
+        background: var(--cds-border-subtle, #555);
+        touch-action: none;
+    }
+    #Split:hover { background: var(--cds-link-primary, #78a9ff); }
 
     #Content {
         grid-area: Content;

@@ -1,17 +1,14 @@
 <script lang="ts">
     import { onDestroy } from 'svelte';
     import {
-        Button,
         ClickableTile,
         Modal,
         ProgressBar,
     } from 'carbon-components-svelte';
-    import Clean from 'carbon-icons-svelte/lib/Clean.svelte';
     import CloudDownload from 'carbon-icons-svelte/lib/CloudDownload.svelte';
-    import RetryFailed from 'carbon-icons-svelte/lib/RetryFailed.svelte';
-    import TrashCan from 'carbon-icons-svelte/lib/TrashCan.svelte';
     import { Status } from '../../../engine/DownloadTask';
     import { DownloadQueue } from '../stores/DownloadQueue.svelte';
+    import { UiState } from '../stores/UiState.svelte';
     import DownloadManager from './DownloadManager.svelte';
 
     const manager = HakuNeko.DownloadManager;
@@ -58,30 +55,25 @@
 </script>
 
 {#if isModalOpen}
-    <Modal bind:open={isModalOpen} size="lg" passiveModal hasScrollingContent
-        ><DownloadManager {queue} />
+    <Modal id="downloadModal" bind:open={isModalOpen} size="lg" passiveModal hasScrollingContent
+        on:open={() => {
+            const container = document.querySelector<HTMLElement>('#downloadModal .bx--modal-container');
+            if (!container) return;
+            container.style.width = `${UiState.downloadModal.width}px`;
+            container.style.height = `${UiState.downloadModal.height}px`;
+            const observer = new ResizeObserver(entries => {
+                const rect = entries[0].contentRect;
+                if (rect.width && rect.height) UiState.setDownloadModal({ width: Math.round(rect.width), height: Math.round(rect.height) });
+            });
+            observer.observe(container);
+            const cleanup = new MutationObserver(() => {
+                if (!document.body.contains(container)) { observer.disconnect(); cleanup.disconnect(); }
+            });
+            cleanup.observe(document.body, { childList: true, subtree: true });
+        }}
+        ><DownloadManager {queue} onClearFinished={() => deleteTasks(Status.Completed)} onRetryFailed={retryTasks} onDeleteAll={clearTasks} />
         <div slot="heading">
             Download Tasks
-            <Button
-                kind="secondary"
-                size="small"
-                icon={Clean}
-                iconDescription="Clear finished tasks"
-                on:click={() => deleteTasks(Status.Completed)}
-            />
-            <Button
-                size="small"
-                icon={RetryFailed}
-                iconDescription="Retry failed tasks"
-                on:click={retryTasks}
-            />
-            <Button
-                kind="danger-tertiary"
-                size="small"
-                icon={TrashCan}
-                iconDescription="Delete all tasks"
-                on:click={() => clearTasks()}
-            />
         </div>
     </Modal>
 {/if}
@@ -182,5 +174,19 @@
     }
     #tasksstatus .val-pending {
         background: var(--cds-background-active);
+    }
+
+    :global(#downloadModal .bx--modal-container) {
+        resize: both;
+        overflow: auto;
+        min-width: 40rem;
+        min-height: 24rem;
+        max-width: calc(100vw - 2rem);
+        max-height: calc(100vh - 2rem);
+    }
+    :global(#downloadModal .bx--modal-content) {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
     }
 </style>

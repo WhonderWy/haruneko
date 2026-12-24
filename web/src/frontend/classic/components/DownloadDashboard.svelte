@@ -8,9 +8,15 @@
     import { CreateRemoteProcedureCallContract } from '../../../engine/platform/RemoteProcedureCallContract';
     import { accessLabels, pageUrl } from '../../../engine/ChapterIndicators';
     import { FetchWindowScreenshot } from '../../../engine/platform/FetchProvider';
+    import { ComboBox } from 'carbon-components-svelte';
     import DownloadPages from './DownloadPages.svelte';
     import IndicatorInspector from './IndicatorInspector.svelte';
     import SettingsModal from './settings/SettingsModal.svelte';
+    import { UiState } from '../stores/UiState.svelte';
+
+    function shouldFilterItem(item: { text: string }, value: string) {
+        return !value || item.text.toLowerCase().includes(value.toLowerCase());
+    }
 
     const manager = HakuNeko.DownloadManager;
     const policy = manager.Policy;
@@ -59,6 +65,9 @@
     let showLibrary = $state(true);
     let showSchedule = $state(true);
     let showHistory = $state(false);
+    let failuresSection = $state(UiState.downloadSubTabs['Failures'] ?? 'failures');
+    let settingsSection = $state(UiState.downloadSubTabs['Settings & History'] ?? 'schedule');
+    let librarySection = $state(UiState.downloadSubTabs['Library'] ?? 'series');
     let free = $state<number>();
     let series = $state('');
     let target = $state('');
@@ -201,19 +210,20 @@
 {#if message}<p role="status">{message}</p>{/if}
 <IndicatorInspector {bookmarks} active={tab === 'Indicators'} />
 {#if tab === 'Failures'}
-    {#if all}
-        <details bind:open={showAll}>
-            <summary>Last Download ALL · {all.accepted} queued · {all.details.length} skipped or failed</summary>
-            {#if showAll}
+    <div class="vlayout">
+        <div class="vtabs" role="tablist" aria-orientation="vertical" aria-label="Failures">
+            <button role="tab" aria-selected={failuresSection === 'all'} disabled={!all} onclick={() => { failuresSection = 'all'; UiState.setSubTab('Failures', 'all'); }}>Last Download ALL</button>
+            <button role="tab" aria-selected={failuresSection === 'failures'} onclick={() => { failuresSection = 'failures'; UiState.setSubTab('Failures', 'failures'); }}>Chapter failures · {filtered.length}</button>
+        </div>
+        <div class="vpanel">
+    {#if failuresSection === 'all' && all}
             <p>{all.total} series · {all.checked} checked · {all.skippedSeries} skipped · {all.failed} failed</p>
             <p>{all.accepted} chapters queued · {Object.values(all.skipped).reduce((n, count) => n + count, 0)} chapters skipped</p>
-            <label for="skip-reason">Skip or failure reason</label>
-            <select id="skip-reason" bind:value={skipGroup} onchange={() => skipPage = 0}>
-                <option value="">All reasons</option>
-                {#each Object.entries(groups) as [label, rows]}
-                    <option value={label}>{label} ({rows.length})</option>
-                {/each}
-            </select>
+            <label class="field">Skip or failure reason
+                <ComboBox id="skip-reason" size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
+                    bind:selectedId={skipGroup} on:select={() => skipPage = 0}
+                    items={[{ id: '', text: 'All reasons' }, ...Object.entries(groups).map(([label, rows]) => ({ id: label, text: `${label} (${rows.length})` }))]} />
+            </label>
             <DownloadPages count={skipped.length} bind:page={skipPage} label="Skipped items" />
             <ul>
                 {#each skipped.slice(skipPage * 50, (skipPage + 1) * 50) as row}
@@ -228,21 +238,15 @@
                     </li>
                 {/each}
             </ul>
-            {/if}
-        </details>
     {/if}
-    <details bind:open={showFailures}>
-        <summary>Chapter failures · {filtered.length} matching</summary>
-        {#if showFailures}
-        <div class="fields">
-            <label for="failure-filter">Chapter status
-                <select id="failure-filter" bind:value={filter} onchange={() => failurePage = 0}>
-                    <option value="">All failures</option>
-                    <option>Unavailable</option>
-                    <option>Needs review</option>
-                </select>
+    {#if failuresSection === 'failures'}
+        <div class="fieldgrid">
+            <label class="field">Chapter status
+                <ComboBox id="failure-filter" size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
+                    bind:selectedId={filter} on:select={() => failurePage = 0}
+                    items={[{ id: '', text: 'All failures' }, { id: 'Unavailable', text: 'Unavailable' }, { id: 'Needs review', text: 'Needs review' }]} />
             </label>
-            <button disabled={busy || !recovered} onclick={() => act(() => auto.Run('recovered'))}>Retry recovered websites ({recovered})</button>
+            <button class="dm-btn" disabled={busy || !recovered} onclick={() => act(() => auto.Run('recovered'))}>Retry recovered websites ({recovered})</button>
         </div>
         <DownloadPages count={filtered.length} bind:page={failurePage} label="Chapter failures" />
         <ul>
@@ -275,31 +279,34 @@
                 <li>No matching chapter failures.</li>
             {/each}
         </ul>
-        {/if}
-    </details>
+    {/if}
+        </div>
+    </div>
 {:else if tab === 'Settings & History'}
-    <details bind:open={showSchedule}>
-        <summary>Schedule and limits</summary>
-        <div class="fields">
-            <label><input type="checkbox" checked={settings.automatic} onchange={e => enabled.Value = e.currentTarget.checked} /> Check bookmarks automatically</label>
-            <label><input type="checkbox" checked={settings.downloads} onchange={e => {
+    <div class="vlayout">
+        <div class="vtabs" role="tablist" aria-orientation="vertical" aria-label="Settings and history">
+            <button role="tab" aria-selected={settingsSection === 'schedule'} onclick={() => { settingsSection = 'schedule'; UiState.setSubTab('Settings & History', 'schedule'); }}>Schedule &amp; limits</button>
+            <button role="tab" aria-selected={settingsSection === 'history'} onclick={() => { settingsSection = 'history'; UiState.setSubTab('Settings & History', 'history'); }}>History &amp; backup</button>
+        </div>
+        <div class="vpanel">
+    {#if settingsSection === 'schedule'}
+        <div class="fieldgrid">
+            <label class="field check"><input type="checkbox" checked={settings.automatic} onchange={e => enabled.Value = e.currentTarget.checked} /> Check bookmarks automatically</label>
+            <label class="field check"><input type="checkbox" checked={settings.downloads} onchange={e => {
                 schedule.Value = e.currentTarget.checked;
                 save();
             }} /> Download new unviewed chapters automatically</label>
             {#each controls as [key, label, min, max]}
-                <label>{label}<input type="number" {min} {max} required value={settings[key]} onchange={e => {
+                <label class="field"><span>{label}</span><input class="narrow" type="number" {min} {max} required value={settings[key]} onchange={e => {
                     if (e.currentTarget.reportValidity()) {
                         policy.settings[key] = e.currentTarget.valueAsNumber;
                         save();
                     }
                 }} /></label>
             {/each}
-            <label>Post Command (must match HARUNEKO_POST_DOWNLOAD)<input value={settings.command} onchange={e => command.Value = e.currentTarget.value.trim()} /></label>
+            <label class="field"><span>Post Command (must match HARUNEKO_POST_DOWNLOAD)</span><input value={settings.command} onchange={e => command.Value = e.currentTarget.value.trim()} /></label>
         </div>
-    </details>
-    <details bind:open={showHistory}>
-        <summary>History, diagnostics and backup</summary>
-        {#if showHistory}
+    {:else}
         <div class="actions">
             <button onclick={() => act(diagnostics)}>Export diagnostics</button>
             <button onclick={() => act(() => HakuNeko.LibraryBackup.Export())}>Back up library</button>
@@ -318,8 +325,9 @@
                 {#if row.url} · <a href={row.url} target="_blank" rel="noreferrer">Open page</a>{/if}
             </li>
         {/each}</ol>
-        {/if}
-    </details>
+    {/if}
+        </div>
+    </div>
 {:else if tab === 'Library'}
     <div class="actions">
         <button disabled={busy} onclick={() => auto.Run('verify')}>Verify library</button>
@@ -329,88 +337,104 @@
     <p>Media Directory: {snapshot.path || snapshot.folder || 'Choose a folder in Settings'}
         {#if free != null} · {(free / 1073741824).toFixed(1)} GiB free ({snapshot.path ? 'disk' : 'browser quota'}){/if}
     </p>
-    <details bind:open={showLibrary}>
-        <summary>Series, sources and library ({snapshot.findings.length} findings)</summary>
-        {#if showLibrary}
-        <label>Bookmarked series
-            <select bind:value={series} onchange={() => target = ''}>
-                <option value="">Choose series</option>
-                {#each bookmarks as b}<option value={b.StorageKey}>{b.Title} · {b.Parent.Title}</option>{/each}
-            </select>
+    <div class="vlayout">
+        <div class="vtabs" role="tablist" aria-orientation="vertical" aria-label="Library">
+            <button role="tab" aria-selected={librarySection === 'series'} onclick={() => { librarySection = 'series'; UiState.setSubTab('Library', 'series'); }}>Series &amp; sources</button>
+            <button role="tab" aria-selected={librarySection === 'findings'} onclick={() => { librarySection = 'findings'; UiState.setSubTab('Library', 'findings'); }}>Findings ({snapshot.findings.length})</button>
+        </div>
+        <div class="vpanel">
+    {#if librarySection === 'series'}
+        <label class="field">Bookmarked series
+            <ComboBox id="library-series" size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
+                bind:selectedId={series} on:select={() => target = ''}
+                items={bookmarks.map(b => ({ id: b.StorageKey, text: `${b.Title} · ${b.Parent.Title}` }))} />
         </label>
         {#if selected}
             {@const pref = snapshot.pref}
             <p>Next check: {snapshot.next} {pref.listFailures ? `· ${pref.listFailures} failed checks` : ''}</p>
-            <div class="fields">
-                <label>Folder alias<input value={pref.alias || ''} onchange={e => configure({ alias: e.currentTarget.value.trim() })} /></label>
-                <label>Check interval
-                    <select value={pref.cadence || 'adaptive'} onchange={e => configure({ cadence: e.currentTarget.value as SeriesPolicy['cadence'] })}>
-                        <option value="adaptive">Adaptive (1–30 days)</option>
-                        <option value="weekly">Weekly releases (daily)</option>
-                        <option value="monthly">Monthly releases (5 days)</option>
-                        <option value="custom">Custom</option>
-                        <option value="completed">Completed (manual only)</option>
-                        <option value="suspended">Suspended</option>
-                    </select>
+            <div class="fieldgrid">
+                <label class="field"><span>Folder alias</span><input value={pref.alias || ''} onchange={e => configure({ alias: e.currentTarget.value.trim() })} /></label>
+                <label class="field"><span>Check interval</span>
+                    <ComboBox size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
+                        selectedId={pref.cadence || 'adaptive'} on:select={event => configure({ cadence: event.detail.selectedId as SeriesPolicy['cadence'] })}
+                        items={[
+                            { id: 'adaptive', text: 'Adaptive (1–30 days)' },
+                            { id: 'weekly', text: 'Weekly releases (daily)' },
+                            { id: 'monthly', text: 'Monthly releases (5 days)' },
+                            { id: 'custom', text: 'Custom' },
+                            { id: 'completed', text: 'Completed (manual only)' },
+                            { id: 'suspended', text: 'Suspended' },
+                        ]} />
                 </label>
                 {#if pref.cadence === 'custom'}
-                    <label>Days<input type="number" min="1" max="365" value={pref.days || defaultDays.Value} required onchange={e => e.currentTarget.reportValidity() && configure({ days: e.currentTarget.valueAsNumber })} /></label>
+                    <label class="field"><span>Days</span><input class="narrow" type="number" min="1" max="365" value={pref.days || defaultDays.Value} required onchange={e => e.currentTarget.reportValidity() && configure({ days: e.currentTarget.valueAsNumber })} /></label>
                 {/if}
-                <label>Preferred source for this alternative
-                    <select value={pref.primary || ''} onchange={e => {
-                        const primary = e.currentTarget.value;
-                        const source = bookmarks.find(b => b.StorageKey === primary);
-                        if (source) {
-                            const parent = policy.series[primary] ??= {};
-                            parent.alias ||= source.Title;
-                        }
-                        configure({ primary });
-                    }}>
-                        <option value="">Use this series first</option>
-                        {#each bookmarks.filter(b => b !== selected && !policy.series[b.StorageKey]?.primary) as b}
-                            <option value={b.StorageKey}>{b.Title} · {b.Parent.Title}</option>
-                        {/each}
-                    </select>
+                <label class="field"><span>Preferred source for this alternative</span>
+                    <ComboBox size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
+                        selectedId={pref.primary || ''} on:select={event => {
+                            const primary = event.detail.selectedId;
+                            const source = bookmarks.find(b => b.StorageKey === primary);
+                            if (source) {
+                                const parent = policy.series[primary] ??= {};
+                                parent.alias ||= source.Title;
+                            }
+                            configure({ primary });
+                        }}
+                        items={[{ id: '', text: 'Use this series first' }, ...bookmarks.filter(b => b !== selected && !policy.series[b.StorageKey]?.primary).map(b => ({ id: b.StorageKey, text: `${b.Title} · ${b.Parent.Title}` }))]} />
                 </label>
-                <label>Chapter number offset<input type="number" value={pref.offset || 0} onchange={e => configure({ offset: e.currentTarget.valueAsNumber || 0 })} /></label>
-                <label>Language code for ComicInfo<input value={pref.language || ''} onchange={e => configure({ language: e.currentTarget.value.trim() })} /></label>
-                <label>Ignore gaps (comma-separated)<input value={pref.ignored || ''} onchange={e => configure({ ignored: e.currentTarget.value })} /></label>
-                <label>Move bookmark to
-                    <select bind:value={target}>
-                        <option value="">Choose replacement</option>
-                        {#each bookmarks.filter(b => b !== selected && !b.IsOrphaned) as b}<option value={b.StorageKey}>{b.Title} · {b.Parent.Title}</option>{/each}
-                    </select>
+                <label class="field"><span>Chapter number offset</span><input class="narrow" type="number" value={pref.offset || 0} onchange={e => configure({ offset: e.currentTarget.valueAsNumber || 0 })} /></label>
+                <label class="field"><span>Language code for ComicInfo</span><input value={pref.language || ''} onchange={e => configure({ language: e.currentTarget.value.trim() })} /></label>
+                <label class="field"><span>Ignore gaps (comma-separated)</span><input value={pref.ignored || ''} onchange={e => configure({ ignored: e.currentTarget.value })} /></label>
+                <label class="field"><span>Move bookmark to</span>
+                    <ComboBox size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
+                        bind:selectedId={target}
+                        items={bookmarks.filter(b => b !== selected && !b.IsOrphaned).map(b => ({ id: b.StorageKey, text: `${b.Title} · ${b.Parent.Title}` }))} />
                 </label>
-                <button disabled={!target || busy} onclick={() => act(migrate)}>Migrate bookmark</button>
+                <button class="dm-btn span2" disabled={!target || busy} onclick={() => act(migrate)}>Migrate bookmark</button>
             </div>
         {/if}
         <div class="actions">
-            <button disabled={busy || !snapshot.repair} onclick={() => act(async () => {
+            <button class="dm-btn" disabled={busy || !snapshot.repair} onclick={() => act(async () => {
                 const result = await manager.EnqueueWithOptions(library.repairs);
                 return result;
             }, 'Repair queue updated')}>Repair missing or incomplete ({snapshot.repair})</button>
-            <button disabled={busy || !snapshot.expired} onclick={() => {
+            <button class="dm-btn" disabled={busy || !snapshot.expired} onclick={() => {
                 if (confirm('Delete unchanged, previously viewed archives older than the retention limit?')) {
                     void act(async () => alert(`${await auto.RemoveRead()} read archives removed`));
                 }
             }}>Clean up read archives</button>
         </div>
+    {:else}
         <DownloadPages count={snapshot.findings.length} bind:page={findingsPage} label="Library findings" />
         <ul>{#each snapshot.findings.slice(findingsPage * 50, (findingsPage + 1) * 50) as finding}<li>{finding}</li>{/each}</ul>
-        {/if}
-    </details>
+    {/if}
+        </div>
+    </div>
 {/if}
 
 <style>
-    details { border-bottom: 1px solid var(--cds-border-subtle, #888); padding: .5rem 0; }
-    summary { cursor: pointer; font-weight: 600; padding: .35rem; }
-    .actions, .fields { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .6rem; }
-    .fields > label { flex: 1 1 15rem; min-width: 0; }
-    button, input, select { background: var(--cds-layer, #333); color: inherit; border: 1px solid var(--cds-border-strong, #888); padding: .4rem; }
-    button { cursor: pointer; min-height: 2rem; }
+    .vlayout { display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 1rem; align-items: start; }
+    .vtabs { display: flex; flex-direction: column; gap: .25rem; position: sticky; top: 0; }
+    .vtabs button { height: 2.25rem; padding: 0 .75rem; text-align: left; color: inherit; background: var(--cds-layer, #333);
+        border: 1px solid var(--cds-border-strong, #888); border-left: 3px solid transparent; cursor: pointer; }
+    .vtabs button[aria-selected='true'] { border-left-color: var(--cds-link-primary, #78a9ff); font-weight: 600; background: var(--cds-layer-hover, #555); }
+    .vtabs button:hover:enabled { background: var(--cds-layer-hover, #555); }
+    .vtabs button:disabled { opacity: .55; cursor: default; }
+    .vpanel { min-width: 0; }
+    .fieldgrid { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); gap: .5rem 1rem; align-items: center; margin-block: .6rem; }
+    .fieldgrid .field { display: contents; }
+    .fieldgrid .field > span { line-height: 1.3; }
+    .fieldgrid .field.check { grid-column: 1 / -1; display: flex; align-items: center; gap: .5rem; }
+    .fieldgrid .field input, .fieldgrid .field :global(.bx--combo-box) { width: 100%; }
+    .fieldgrid .narrow { width: 7rem; justify-self: start; }
+    .fieldgrid .span2 { grid-column: 1 / -1; justify-self: start; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .6rem; }
+    button, input { background: var(--cds-layer, #333); color: inherit; border: 1px solid var(--cds-border-strong, #888); padding: .4rem; }
+    button { cursor: pointer; height: 2.25rem; padding: 0 .75rem; display: inline-flex; align-items: center; justify-content: center; gap: .4rem; }
     button:hover:enabled { background: var(--cds-layer-hover, #555); }
     button:disabled { opacity: .55; cursor: default; }
-    select, input:not([type='checkbox']) { display: block; width: 100%; margin-top: .3rem; }
+    .dm-btn { height: 2.25rem; padding: 0 .75rem; }
+    input:not([type='checkbox']) { display: block; width: 100%; }
     p, li { font-size: .875rem; line-height: 1.5; }
     ul, ol { margin-top: .5rem; }
     li { padding: .3rem; }

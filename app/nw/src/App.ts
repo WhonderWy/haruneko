@@ -1,8 +1,11 @@
+import path from 'node:path';
+import fs from 'node:fs/promises';
 import { Command } from 'commander';
 import { Channels, IPC } from './ipc/InterProcessCommunication';
 import { RPCServer } from '../../src/rpc/Server';
 import { RemoteProcedureCallContract } from './ipc/RemoteProcedureCallContract';
 import { downloadOutput, verifyFolder } from '../../src/DownloadOutput';
+import { resolveWindowOptions, type WindowBounds } from '../../src/WindowSize';
 import { RemoteProcedureCallManager } from './ipc/RemoteProcedureCallManager';
 
 type CLIOptions = {
@@ -45,17 +48,49 @@ async function OpenWindow() {
 
     const url = argv.origin ?? GetDefaultURL() ?? 'about:blank';
 
+    const stateFile = path.join(nw.App.dataPath, 'window-state.json');
+    let saved: unknown;
+    try {
+        saved = JSON.parse(await fs.readFile(stateFile, 'utf-8'));
+    } catch {
+        saved = undefined;
+    }
+    let workArea = { width: 1280, height: 800 };
+    try {
+        nw.Screen.Init();
+        const area = nw.Screen.screens[0]?.work_area;
+        if (area?.width && area?.height) workArea = { width: area.width, height: area.height };
+    } catch {
+        // Fall back to the default size below.
+    }
+    const options = resolveWindowOptions(saved, workArea);
+    const saveState = (win: NWJS_Helpers.win) => {
+        const bounds: WindowBounds = { x: win.x, y: win.y, width: win.width, height: win.height };
+        void fs.writeFile(stateFile, JSON.stringify(bounds)).catch(console.warn);
+    };
+
     // Attach IPC before navigating so the first page load has its NW.js context and tab binding.
     const win = await new Promise<NWJS_Helpers.win>((resolve, reject) => nw.Window.open('about:blank', {
         id: 'hakuneko',
         show: url ? false : true,
         frame: url ? false : true,
         transparent: url ? true : false,
-        width: 1280,
-        height: 720,
-        position: 'center',
+        width: options.width,
+        height: options.height,
+        min_width: 640,
+        min_height: 480,
+        position: options.centered ? 'center' : undefined,
         //title: 'HakuNeko',
     }, win => win ? resolve(win) : reject()));
+    if (!options.centered) win.moveTo(options.x, options.y);
+    let saveTimer: NodeJS.Timeout | undefined;
+    const scheduleSave = () => {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => saveState(win), 250);
+    };
+    win.on('resize', scheduleSave);
+    win.on('move', scheduleSave);
+    win.on('close', () => saveState(win));
 
     // NW exposes the backing Chrome window here. onCreated can fire before the tab has a URL.
     const { cWindow } = win as NWJS_Helpers.win & { cWindow: chrome.windows.Window };

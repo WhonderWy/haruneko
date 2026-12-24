@@ -1,6 +1,11 @@
 <script lang="ts">
+    import { ComboBox } from 'carbon-components-svelte';
     import type { WebsitePolicy } from '../../../engine/DownloadPolicy';
     import DownloadPages from './DownloadPages.svelte';
+
+    function shouldFilterItem(item: { text: string }, value: string) {
+        return !value || item.text.toLowerCase().includes(value.toLowerCase());
+    }
     import { needsAttention, states, websiteStates } from './WebsiteHealth';
 
     let { active, now, revision }: { active: boolean; now: number; revision: number } = $props();
@@ -66,9 +71,9 @@
 {#if active}
     <div class="tools">
         <label>Show
-            <select id="website-status" bind:value={filter} onchange={() => page = 0}>
-                {#each [attention, ...states, 'All websites'] as option}<option>{option}</option>{/each}
-            </select>
+            <ComboBox id="website-status" size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
+                bind:selectedId={filter} on:select={() => page = 0}
+                items={[attention, ...states, 'All websites'].map(option => ({ id: option, text: option }))} />
         </label>
         <label>Search websites or reasons
             <input type="search" bind:value={search} oninput={() => page = 0} />
@@ -151,9 +156,9 @@
 <style>
     .tools { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; margin-block: .75rem; }
     .tools label { flex: 1 1 11rem; }
-    select, input:not([type=checkbox]) { display: block; width: 100%; margin-top: .35rem; }
-    button, input, select { color: inherit; border: 1px solid var(--cds-border-strong, #888); padding: .4rem; background: var(--cds-layer, #333); }
-    button { margin: .125rem; min-height: 2rem; }
+    input:not([type=checkbox]) { display: block; width: 100%; margin-top: .35rem; }
+    button, input { color: inherit; border: 1px solid var(--cds-border-strong, #888); padding: .4rem; background: var(--cds-layer, #333); }
+    button { margin: .125rem; height: 2.25rem; padding: 0 .75rem; display: inline-flex; align-items: center; justify-content: center; gap: .4rem; }
     button:hover { background: var(--cds-layer-hover, #555); }
     .table { overflow-x: auto; }
     table { width: 100%; min-width: 42rem; table-layout: fixed; line-height: 1.4; }
