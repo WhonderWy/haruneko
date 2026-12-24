@@ -195,9 +195,25 @@ export async function FetchMangaCSS<E extends HTMLElement = HTMLElement>(this: M
             Referer: uri.href
         }
     });
-    const [element] = await FetchCSS<E>(request, query);
+    let elements: E[];
+    try {
+        elements = await FetchCSS<E>(request, query);
+    } catch (error) {
+        // An AWS WAF challenge is not a parse failure: load the page in a
+        // browser window so the challenge can be solved and the session
+        // cookie set, then retry the plain fetch once.
+        if (!IsAwsWafChallenge(error)) throw error;
+        await FetchWindowScript(new Request(uri.href), '');
+        elements = await FetchCSS<E>(request, query);
+    }
+    const [element] = elements;
     const { id, title } = extract.call(this, element, uri);
     return new Manga(this, provider, id, title);
+}
+
+function IsAwsWafChallenge(error: unknown): boolean {
+    return typeof (error as { name?: unknown })?.name === 'string'
+        && (error as { name: string }).name.includes('FetchProvider_Fetch_AWSWAFChallenge');
 }
 
 /**
@@ -460,6 +476,41 @@ export function ChaptersMultiPageCSS<E extends HTMLElement>(query: string, gener
  * @param script - A JS script to extract a list of entries with each entry containing the identifier and title property from which the chapters are composed
  * @param delay - An initial delay [ms] before the {@link script} is executed
  */
+// Wrap a chapter extraction script so the surrounding row of each chapter
+// (title plus sibling access signs) is captured as `text` without the
+// plugin having to know about indicators. Capture is best-effort: when a
+// row cannot be located, or capture fails, the original entries are used.
+function WrapChapterScript(script: string): string {
+    return `(async () => {
+        const entries = await eval(${JSON.stringify(script)});
+        if (!Array.isArray(entries)) return entries;
+        try {
+            const anchors = [...document.querySelectorAll('a[href]')];
+            const byPathname = new Map();
+            for (const anchor of anchors) {
+                try { byPathname.set(new URL(anchor.href, location.href).pathname, anchor); } catch { /* ignore invalid href */ }
+            }
+            const matches = (anchor, id) => {
+                if (!id) return false;
+                const hrefAttr = anchor.getAttribute('href') ?? '';
+                const absolute = anchor.href ?? '';
+                let pathname = '';
+                try { pathname = new URL(absolute, location.href).pathname; } catch { /* ignore invalid href */ }
+                return [hrefAttr, absolute, pathname].some(candidate => candidate === id || candidate.endsWith(id) || (id.length > 2 && candidate.includes(id)));
+            };
+            return entries.map(entry => {
+                const anchor = byPathname.get(entry.id) ?? anchors.find(anchor => matches(anchor, entry.id));
+                if (!anchor) return entry;
+                const row = anchor.closest('li, tr, [role="listitem"]') ?? anchor;
+                const text = row.textContent?.replace(/\\s+/g, ' ').trim();
+                return text ? { ...entry, text } : entry;
+            });
+        } catch {
+            return entries;
+        }
+    })()`;
+}
+
 export async function FetchChaptersSinglePageJS(this: MangaScraper, manga: Manga, script: string, delay = 0): Promise<Chapter[]> {
     const uri = new URL(manga.Identifier, this.URI);
     const request = new Request(uri.href, {
@@ -467,11 +518,15 @@ export async function FetchChaptersSinglePageJS(this: MangaScraper, manga: Manga
             Referer: this.URI.href
         }
     });
-    const data = await FetchWindowScript<{ id: string, title: string; }[]>(request, script, delay);
+    const data = await FetchWindowScript<{ id: string, title: string, text?: string, labels?: string[] }[]>(request, WrapChapterScript(script), delay);
     // NOTE: The Array prototype of `data` comes from a different window context and therefore is missing prototype extensions made for Array in this window context
     //       => Spread `data` into a new Array
     return [...data].map(entry => {
-        return new Chapter(this, manga, entry.id, entry.title.replace(manga.Title, '').trim() || manga.Title).WithMetadata(entry);
+        const chapter = new Chapter(this, manga, entry.id, entry.title.replace(manga.Title, '').trim() || manga.Title).WithMetadata(entry);
+        // Row text captured by WrapChapterScript (or returned by the script
+        // itself) is indicator evidence only; it never changes the chapter.
+        if (entry.text || entry.labels?.length) chapter.WithTextRow(entry.text ?? '', entry.labels ?? []);
+        return chapter;
     }).distinct();
 }
 

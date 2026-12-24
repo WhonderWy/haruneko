@@ -53,11 +53,16 @@ export class RemoteBrowserWindowController {
     }
 
     private CloseWindow(windowID: number): Promise<void> {
-        return this.Close(this.FindWindow(windowID));
+        // Closing is idempotent: the window may already have been destroyed
+        // by the 'close' handler, a timeout, or a previous Close call.
+        const win = BrowserWindow.fromId(windowID);
+        if (!win) return Promise.resolve();
+        return this.Close(win);
     }
 
     private async Close(win: BrowserWindow) {
-        win.webContents.debugger.detach();
+        if (win.isDestroyed()) return;
+        if (win.webContents.debugger.isAttached()) win.webContents.debugger.detach();
         win.removeAllListeners();
         win.destroy();
     }

@@ -110,6 +110,11 @@ describe('download policies', () => {
         expect(classify(new Error('unknown output error'), true)).toBe('storage');
     });
 
+    it('classifies AWS WAF challenges as access unknown', () => {
+        const error = Object.assign(new Error('The request to "https://example.com" was rejected by AWS WAF challenge.'), { name: 'Exception<FetchProvider_Fetch_AWSWAFChallenge>' });
+        expect(classify(error)).toBe('access unknown');
+    });
+
     it('respects both Retry-After formats and overnight windows', () => {
         expect(retryTime({ retryAfter: '15' }, 0)).toBe(15000);
         expect(retryTime({ retryAfter: new Date(Day).toUTCString() }, 0)).toBe(Day);

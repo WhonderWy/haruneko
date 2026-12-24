@@ -88,6 +88,49 @@ describe('RemoteBrowserWindowController', () => {
         });
     });
 
+    describe('CloseWindow', () => {
+        function Handler() {
+            vi.clearAllMocks();
+            const Handle = vi.fn();
+            new RemoteBrowserWindowController({ Handle } as unknown as IPC);
+            return Handle.mock.calls.find(([channel]) => channel === Channels.RemoteBrowserWindowController.CloseWindow)![1] as (windowID: number) => Promise<void>;
+        }
+
+        function MockWindow(destroyed = false) {
+            const detach = vi.fn();
+            const removeAllListeners = vi.fn();
+            const destroy = vi.fn();
+            vi.mocked(BrowserWindow.fromId).mockReturnValue({
+                isDestroyed: () => destroyed,
+                webContents: { debugger: { isAttached: () => !destroyed, detach } },
+                removeAllListeners,
+                destroy,
+            } as unknown as BrowserWindow);
+            return { detach, removeAllListeners, destroy };
+        }
+
+        it('resolves when the window is already gone', async () => {
+            vi.mocked(BrowserWindow.fromId).mockReturnValue(undefined as unknown as BrowserWindow);
+            await expect(Handler()(400)).resolves.toBeUndefined();
+        });
+
+        it('destaches and destroys a live window', async () => {
+            const { detach, removeAllListeners, destroy } = MockWindow();
+            await Handler()(400);
+            expect(detach).toHaveBeenCalledOnce();
+            expect(removeAllListeners).toHaveBeenCalledOnce();
+            expect(destroy).toHaveBeenCalledOnce();
+        });
+
+        it('does nothing for an already destroyed window', async () => {
+            const { detach, removeAllListeners, destroy } = MockWindow(true);
+            await Handler()(400);
+            expect(detach).not.toHaveBeenCalled();
+            expect(removeAllListeners).not.toHaveBeenCalled();
+            expect(destroy).not.toHaveBeenCalled();
+        });
+    });
+
     describe('Constructor', () => {
 
         it('Should subscribe to IPC events', () => {

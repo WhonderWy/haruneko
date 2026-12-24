@@ -35,6 +35,15 @@ describe('RemoteBrowserWindow', () => {
         expect(LoadOptions().httpReferrer).toBe('https://example.com/page');
     });
 
+    it('only sends CloseWindow once', async () => {
+        const window = new RemoteBrowserWindow();
+        await window.Open(new Request('https://comic-walker.com/'));
+        await window.Close();
+        await window.Close();
+        expect(invoke).toHaveBeenCalledTimes(3);
+        expect(invoke).toHaveBeenCalledWith(Channels.RemoteBrowserWindowController.CloseWindow, 42);
+    });
+
     it('closes the window and rejects when loading fails', async () => {
         invoke.mockImplementation((channel: string) => {
             if (channel === Channels.RemoteBrowserWindowController.OpenWindow) return Promise.resolve(42);

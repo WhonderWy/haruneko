@@ -69,6 +69,36 @@ export function readChapterRow(element: Element): ChapterRow {
     return readText(element);
 }
 
+// Build a row from plain text captured in a browser window (e.g. by a
+// `ChaptersSinglePageJS` script), where the title and the access signs live
+// in sibling elements of the same row. The full text is kept for display and
+// signatures; only standalone known signs become labels, so dates, volumes
+// and like counts stay display evidence rather than access evidence.
+export function rowFromText(title: string, text: string, labels: readonly string[] = []): ChapterRow {
+    const normalizedTitle = normalizeLabel(title);
+    const normalizedText = normalizeLabel(text);
+    const found = new Set<string>();
+    const add = (label: string) => {
+        const normalized = normalizeLabel(label);
+        if (normalized && normalized !== normalizedTitle) found.add(normalized);
+    };
+    for (const label of labels) {
+        if (/\b\d*\s*AC\b/i.test(label) || /rental-coin/i.test(label)) add('有料');
+        else add(label);
+    }
+    const residual = normalizedTitle ? normalizedText.replaceAll(normalizedTitle, ' ') : normalizedText;
+    for (const label of japanese.keys()) {
+        if (residual.includes(label)) add(label);
+    }
+    for (const phrase of ['待てば無料', '期間限定無料', '無料', '先読み', '試し読み', '購入済み', 'FREE']) {
+        if (!residual.includes(phrase)) continue;
+        if (phrase === '無料' && (residual.includes('待てば無料') || residual.includes('期間限定無料'))) continue;
+        add(phrase);
+    }
+    if (/\b\d*\s*AC\b/i.test(residual)) add('有料');
+    return { text: normalizedText, labels: [...found] };
+}
+
 function readText(root: Element): ChapterRow {
     const text: string[] = [];
     const labels = new Set<string>();

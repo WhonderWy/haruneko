@@ -8,7 +8,7 @@ import { NotImplementedError } from '../Error';
 import { CreateChapterExportRegistry } from '../exporters/MangaExporterRegistry';
 import { Observable } from '../Observable';
 import { chapterNumber, seriesKey } from '../DownloadPolicy';
-import { apiRow, type ChapterRow, readChapterRow } from '../ChapterIndicators';
+import { apiRow, type ChapterRow, readChapterRow, rowFromText } from '../ChapterIndicators';
 import { Tags, type Tag } from '../Tags';
 
 const settingsKeyPrefix = 'plugin.';
@@ -200,6 +200,15 @@ export class Chapter extends StoreableMediaContainer<Page> {
     public WithMetadata(data: object, access?: ChapterAccess) {
         this.Row = apiRow(this.Title, data);
         if (access) this.Parent.SetChapterAccess(this.Identifier, access);
+        return this;
+    }
+
+    public WithTextRow(text: string, labels: readonly string[] = []) {
+        const row = rowFromText(this.Title, text, labels);
+        this.Row = {
+            text: row.text || this.Row?.text || this.Title,
+            labels: [...new Set([...(this.Row?.labels ?? []), ...row.labels])],
+        };
         return this;
     }
 

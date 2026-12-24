@@ -24,7 +24,7 @@ export function classify(error: unknown, saving = false) {
     if (status === 429 || /too many requests|\b429\b/i.test(text)) return 'rate limit';
     if (status === 402 || /paywall|purchase required|paid chapter/i.test(text)) return 'paid';
     if (status === 451 || /region (?:locked|restricted)|geo.?blocked/i.test(text)) return 'region restricted';
-    if (/Plugin_Common_Chapter_UnavailableError|Fetch_CloudFlareChallenge|Fetch_VercelChallenge/.test(text)) return 'access unknown';
+    if (/Plugin_Common_Chapter_UnavailableError|Fetch_CloudFlareChallenge|Fetch_VercelChallenge|Fetch_AWSWAFChallenge/.test(text)) return 'access unknown';
     if (status === 401 || status === 403 || /forbidden|login|sign in|unauthorized|\b40[13]\b/i.test(text)) return 'login required';
     if (status === 404 || /\b404\b/.test(text)) return 'unavailable';
     if (status >= 500 || /\b50\d\b/.test(text)) return 'server';

@@ -29,6 +29,9 @@ export abstract class FetchProvider {
         if (/challenge/i.test(response.headers.get('X-Vercel-Mitigated'))) {
             throw new Exception(R.FetchProvider_Fetch_VercelChallenge, response.url);
         }
+        if (/challenge/i.test(response.headers.get('x-amzn-waf-action'))) {
+            throw new Exception(R.FetchProvider_Fetch_AWSWAFChallenge, response.url);
+        }
         if (response.status === 403) {
             throw Object.assign(new Exception(R.FetchProvider_Fetch_Forbidden, response.url), { status: response.status });
         }

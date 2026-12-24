@@ -100,7 +100,9 @@ export default class RemoteBrowserWindow implements IRemoteBrowserWindow {
 
     public async Close(): Promise<void> {
         if(!Number.isNaN(this.windowID)) {
-            return this.ipc.Invoke(Channels.RemoteBrowserWindowController.CloseWindow, this.windowID);
+            const windowID = this.windowID;
+            this.windowID = Number.NaN;
+            await this.ipc.Invoke(Channels.RemoteBrowserWindowController.CloseWindow, windowID);
         }
     }
 
