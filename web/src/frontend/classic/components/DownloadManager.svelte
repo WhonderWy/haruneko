@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount, tick } from 'svelte';
-    import { Button, CopyButton } from 'carbon-components-svelte';
+    import { CopyButton } from 'carbon-components-svelte';
     import Clean from 'carbon-icons-svelte/lib/Clean.svelte';
     import CopyLink from 'carbon-icons-svelte/lib/CopyLink.svelte';
     import DocumentImport from 'carbon-icons-svelte/lib/DocumentImport.svelte';
@@ -120,19 +120,19 @@
     <header>
         <div class="toolbar">
             <div class="menuwrap">
-                <button class="dm-btn" aria-haspopup="menu" aria-expanded={addMediaOpen} onclick={() => addMediaOpen = !addMediaOpen}>Add media</button>
+                <button class="dm-btn" title="As a user starting from a link, I want to add a series directly, so I do not have to browse the site list." aria-haspopup="menu" aria-expanded={addMediaOpen} onclick={() => addMediaOpen = !addMediaOpen}>Add media</button>
                 {#if addMediaOpen}
                     <div class="menu" role="menu">
-                        <button role="menuitem" onclick={() => { addMediaOpen = false; document.dispatchEvent(new Event('media-paste-url')); }}><CopyLink size={16} /> Paste media link</button>
-                        <button role="menuitem" onclick={() => { addMediaOpen = false; isMultiURLModalOpen = true; }}><DocumentImport size={16} /> Import multiple URLs</button>
+                        <button role="menuitem" title="As a user who copied a manga URL, I want to paste it, so the series opens straight away." onclick={() => { addMediaOpen = false; document.dispatchEvent(new Event('media-paste-url')); }}><CopyLink size={16} /> Paste media link</button>
+                        <button role="menuitem" title="As a user with many URLs, I want to import them all at once, so I do not paste them one by one." onclick={() => { addMediaOpen = false; isMultiURLModalOpen = true; }}><DocumentImport size={16} /> Import multiple URLs</button>
                     </div>
                 {/if}
             </div>
             <DownloadAll inline />
-            <button class="dm-btn" onclick={() => manager.Control(paused ? 'resume' : 'pause')}>{paused ? 'Resume all' : 'Pause all'}</button>
-            <Button class="dm-btn icon" size="small" kind="ghost" icon={Clean} iconDescription="Clear finished tasks" on:click={onClearFinished} />
-            <Button class="dm-btn icon" size="small" kind="ghost" icon={RetryFailed} iconDescription="Retry failed tasks" on:click={onRetryFailed} />
-            <Button class="dm-btn icon" size="small" kind="danger-tertiary" icon={TrashCan} iconDescription="Delete all tasks" on:click={onDeleteAll} />
+            <button class="dm-btn" title="As a user who needs the queue quiet, I want to pause or resume every download at once, so I control the whole queue." onclick={() => manager.Control(paused ? 'resume' : 'pause')}>{paused ? 'Resume all' : 'Pause all'}</button>
+            <button class="dm-btn icon" title="Clear finished tasks from the queue" aria-label="Clear finished tasks" onclick={onClearFinished}><Clean size={16} /></button>
+            <button class="dm-btn icon" title="Retry all failed tasks" aria-label="Retry failed tasks" onclick={onRetryFailed}><RetryFailed size={16} /></button>
+            <button class="dm-btn icon" title="Delete all tasks and discard their unfinished pages" aria-label="Delete all tasks" onclick={onDeleteAll}><TrashCan size={16} /></button>
             <span class="divider" aria-hidden="true"></span>
             <button class="dm-btn" disabled={!!report && !report.finished} title="Refresh chapter lists only — queues nothing" onclick={() => auto.Run('check')}>Check for updates</button>
             {#if report?.finished}<span class="lastcheck">Last check {new Date(report.finished).toLocaleString()}</span>{/if}
@@ -186,8 +186,8 @@
     </div>
     {#if taskerror}
         <aside id="taskerrors">
-            <button onclick={() => taskerror = undefined}>Close errors</button>
-            <CopyButton text="Copy error messages" copy={() => copyErrors(taskerror)} />
+            <button title="As a user done reading the errors, I want to close this panel, so I can get back to the queue." onclick={() => taskerror = undefined}>Close errors</button>
+            <CopyButton text="Copy error messages" title="As a user reporting a bug, I want to copy the full error text, so I can paste it into a report." copy={() => copyErrors(taskerror)} />
             <h4>{taskerror.Media.Title}</h4>
             {#each taskerror.Errors.Value as error}
                 <div>{error.message}</div>

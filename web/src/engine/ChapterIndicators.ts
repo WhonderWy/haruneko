@@ -22,6 +22,21 @@ const japanese = new Map<string, Restriction>([
     ['チケットが必要です', 'restricted'], ['ポイントが必要です', 'restricted'], ['コインが必要です', 'restricted']
 ]);
 
+// HTML class tokens that act as indicators: a `paid` class means the chapter
+// is not free, `lock`/`premium`/`ticket`/`coin` classes mean restricted, and
+// a `free` class is positive evidence only (never a demotion).
+const classAccess = new Map<string, Restriction>([
+    ['paid', 'paid'],
+    ['lock', 'restricted'], ['locked', 'restricted'], ['premium', 'restricted'],
+    ['ticket', 'restricted'], ['coin', 'restricted'],
+]);
+
+export function classTokenAccess(label: string): Restriction | undefined {
+    // Only exact class names count: a hyphenated token such as
+    // `LOCKED-EXAMPLE` is a distinct marker, not a lock indicator.
+    return classAccess.get(label.toLowerCase());
+}
+
 export function normalizeLabel(value: string) {
     return value.normalize('NFKC').replace(/[\u200b\ufeff]/g, '').replace(/\s+/g, ' ').trim();
 }
@@ -187,7 +202,7 @@ export function matchRow(name: string, row: ChapterRow, rules: IndicatorRules = 
         }
     }
     for (const label of labels) {
-        const access = japanese.get(label);
+        const access = japanese.get(label) ?? classTokenAccess(label);
         if (access && label !== title && !rules.disabled?.includes(label)) return { label, access };
     }
 }

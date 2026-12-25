@@ -81,6 +81,18 @@
         ['recoveryHours', 'Hours before retry', 1, 720], ['retentionDays', 'Read archives: keep days (0 disables cleanup)', 0, 3650],
         ['unavailableAfter', '404s before marking unavailable', 1, 100], ['reviewAfter', 'Failures before review', 1, 100]
     ] as const;
+    const controlTitles: Record<string, string> = {
+        parallel: 'As a user on a limited connection, I want to cap how many chapters download at once, so one series does not starve the others.',
+        kib: 'As a user who shares bandwidth, I want to limit download speed, so browsing stays responsive while chapters download.',
+        reserve: 'As a user with a small drive, I want downloads to stop before the disk fills, so the system never runs out of space mid-chapter.',
+        start: 'As a user who only wants downloads during certain hours, I set the batch start hour so work only happens in my window.',
+        end: 'As a user with a quiet-hours window, I set the batch end hour; matching start and end means downloads run all day.',
+        threshold: 'As a user with flaky sites, I want a website suspended after repeated failures, so retries stop hammering a broken site.',
+        recoveryHours: 'As a user who expects sites to recover, I set how long to wait before retrying a suspended website automatically.',
+        retentionDays: 'As a user who re-reads later, I want read archives kept for a while, then cleaned up automatically to save space (0 keeps them forever).',
+        unavailableAfter: 'As a user who sees many 404s, I want a chapter marked unavailable after repeated misses, so it stops being retried pointlessly.',
+        reviewAfter: 'As a user who reviews failures manually, I want chapters flagged for review after this many failures instead of endless retries.',
+    };
 
     const busy = $derived(!!report && !report.finished);
     const settings = $derived({
@@ -233,7 +245,7 @@
                         {#if row.text}<p>{row.text}</p>{/if}
                         <p>
                             {#if row.url}<a href={row.url} target="_blank" rel="noreferrer">Open page</a>{/if}
-                            <button onclick={() => viewLog(row.site, row.series, row.chapter)}>View log</button>
+                            <button title="As a user debugging a skipped chapter, I want to see the history entries for this site and series, so I can understand why it was skipped." onclick={() => viewLog(row.site, row.series, row.chapter)}>View log</button>
                         </p>
                     </li>
                 {/each}
@@ -246,7 +258,7 @@
                     bind:selectedId={filter} on:select={() => failurePage = 0}
                     items={[{ id: '', text: 'All failures' }, { id: 'Unavailable', text: 'Unavailable' }, { id: 'Needs review', text: 'Needs review' }]} />
             </label>
-            <button class="dm-btn" disabled={busy || !recovered} onclick={() => act(() => auto.Run('recovered'))}>Retry recovered websites ({recovered})</button>
+            <button class="dm-btn" title="As a user whose websites recovered, I want to retry only the recovered ones, so I do not re-hit still-broken sites." disabled={busy || !recovered} onclick={() => act(() => auto.Run('recovered'))}>Retry recovered websites ({recovered})</button>
         </div>
         <DownloadPages count={filtered.length} bind:page={failurePage} label="Chapter failures" />
         <ul>
@@ -268,12 +280,12 @@
                         {/if}
                         <p>
                             {#if row.url}<a href={row.url} target="_blank" rel="noreferrer">Open page</a>{/if}
-                            <button onclick={() => viewLog(row.site, row.series, row.chapter)}>View log</button>
-                            <button disabled={capturing === entry.key} onclick={() => capture(row.site, row.series, row.id, entry.key)}>{capturing === entry.key ? 'Capturing…' : 'Screenshot'}</button>
+                            <button title="As a user debugging a failure, I want the history entries for this site and series, so I can see what happened before." onclick={() => viewLog(row.site, row.series, row.chapter)}>View log</button>
+                            <button title="As a user debugging a failure, I want a screenshot of the chapter page as the site renders it, so I can see whether the site itself is showing an error." disabled={capturing === entry.key} onclick={() => capture(row.site, row.series, row.id, entry.key)}>{capturing === entry.key ? 'Capturing…' : 'Screenshot'}</button>
                         </p>
                         {#if screenshots[entry.key]}<img src={screenshots[entry.key]} alt={`Screenshot of ${row.chapter} on ${row.site}`} />{/if}
                     </div>
-                    <button aria-label={`Retry ${row.title} ${row.chapter} on ${row.site}`} onclick={() => act(() => manager.RetryChapter(entry.key))}>Retry</button>
+                    <button title="As a user who fixed the cause of a failure, I want to retry just this chapter, so I do not re-download everything else." aria-label={`Retry ${row.title} ${row.chapter} on ${row.site}`} onclick={() => act(() => manager.RetryChapter(entry.key))}>Retry</button>
                 </li>
             {:else}
                 <li>No matching chapter failures.</li>
@@ -291,34 +303,36 @@
         <div class="vpanel">
     {#if settingsSection === 'schedule'}
         <div class="fieldgrid">
-            <label class="field check"><input type="checkbox" checked={settings.automatic} onchange={e => enabled.Value = e.currentTarget.checked} /> Check bookmarks automatically</label>
-            <label class="field check"><input type="checkbox" checked={settings.downloads} onchange={e => {
-                schedule.Value = e.currentTarget.checked;
-                save();
-            }} /> Download new unviewed chapters automatically</label>
+            <div class="checkrow">
+                <label class="checkitem" title="As a user who bookmarks series regularly, I want HakuNeko to check for new chapters on its own, so I do not have to remember to refresh each series.">Check bookmarks automatically <input type="checkbox" checked={settings.automatic} onchange={e => enabled.Value = e.currentTarget.checked} /></label>
+                <label class="checkitem" title="As a user who wants new chapters downloaded without thinking, I want unviewed chapters fetched automatically when they appear, so my library stays current.">Download new unviewed chapters automatically <input type="checkbox" checked={settings.downloads} onchange={e => {
+                    schedule.Value = e.currentTarget.checked;
+                    save();
+                }} /></label>
+            </div>
             {#each controls as [key, label, min, max]}
-                <label class="field"><span>{label}</span><input class="narrow" type="number" {min} {max} required value={settings[key]} onchange={e => {
+                <label class="field" title={controlTitles[key]}><span>{label}</span><input class="narrow" type="number" {min} {max} required value={settings[key]} onchange={e => {
                     if (e.currentTarget.reportValidity()) {
                         policy.settings[key] = e.currentTarget.valueAsNumber;
                         save();
                     }
                 }} /></label>
             {/each}
-            <label class="field"><span>Post Command (must match HARUNEKO_POST_DOWNLOAD)</span><input value={settings.command} onchange={e => command.Value = e.currentTarget.value.trim()} /></label>
+            <label class="field" title="As a user with automation, I want a command run after each download completes, so I can archive or notify external tools. The command must match HARUNEKO_POST_DOWNLOAD."><span>Post Command (must match HARUNEKO_POST_DOWNLOAD)</span><input value={settings.command} onchange={e => command.Value = e.currentTarget.value.trim()} /></label>
         </div>
     {:else}
         <div class="actions">
-            <button onclick={() => act(diagnostics)}>Export diagnostics</button>
-            <button onclick={() => act(() => HakuNeko.LibraryBackup.Export())}>Back up library</button>
-            <button disabled={busy} onclick={() => {
+            <button class="dm-btn" title="As a user reporting a problem, I want a diagnostics file with recent results and website states, so support can see what happened." onclick={() => act(diagnostics)}>Export diagnostics</button>
+            <button class="dm-btn" title="As a user moving machines, I want to back up my bookmarks, preferences, reading progress and history, so I can restore them elsewhere." onclick={() => act(() => HakuNeko.LibraryBackup.Export())}>Back up library</button>
+            <button class="dm-btn" title="As a user restoring a backup, I want bookmarks and preferences merged back in, so my library returns as it was." disabled={busy} onclick={() => {
                 if (confirm('Merge bookmarks and restore saved preferences, reading progress and history?')) void act(async () => {
                     await HakuNeko.LibraryBackup.Restore();
                     manager.Process();
                 }, 'Backup restored');
             }}>Restore backup</button>
-            <button onclick={() => act(() => manager.ClearFailures(), 'Failure history cleared')}>Clear failures</button>
+            <button class="dm-btn" title="As a user starting fresh, I want to clear recorded failure history, so old failures stop influencing retries." onclick={() => act(() => manager.ClearFailures(), 'Failure history cleared')}>Clear failures</button>
         </div>
-        <label>Search history<input type="search" bind:value={query} /></label>
+        <label title="As a user looking for a past event, I want to search history by site, series, chapter or result, so I can find what happened.">Search history<input type="search" bind:value={query} /></label>
         <DownloadPages count={history.length} bind:page={historyPage} label="History" />
         <ol>{#each history.slice(historyPage * 50, (historyPage + 1) * 50) as row}
             <li>{format(row.time)} · {row.site} · {row.series} {row.chapter} · {row.result} {row.detail || ''}
@@ -330,9 +344,9 @@
     </div>
 {:else if tab === 'Library'}
     <div class="actions">
-        <button disabled={busy} onclick={() => auto.Run('verify')}>Verify library</button>
-        <button onclick={() => openSettings = true}>Folder settings</button>
-        <button onclick={() => act(reveal)} disabled={!snapshot.path}>Show folder</button>
+        <button class="dm-btn" title="As a user who suspects missing files, I want to verify every downloaded archive, so incomplete downloads get re-queued." disabled={busy} onclick={() => auto.Run('verify')}>Verify library</button>
+        <button class="dm-btn" title="As a user choosing where downloads live, I want to change the media folder, so archives go where I expect." onclick={() => openSettings = true}>Folder settings</button>
+        <button class="dm-btn" title="As a user checking files on disk, I want to open the media folder in the file manager, so I can inspect what was downloaded." onclick={() => act(reveal)} disabled={!snapshot.path}>Show folder</button>
     </div>
     <p>Media Directory: {snapshot.path || snapshot.folder || 'Choose a folder in Settings'}
         {#if free != null} · {(free / 1073741824).toFixed(1)} GiB free ({snapshot.path ? 'disk' : 'browser quota'}){/if}
@@ -344,7 +358,7 @@
         </div>
         <div class="vpanel">
     {#if librarySection === 'series'}
-        <label class="field">Bookmarked series
+        <label class="field" title="As a user managing several copies of a series, I want to pick the series whose download settings I am editing, so changes apply to the right one.">Bookmarked series
             <ComboBox id="library-series" size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
                 bind:selectedId={series} on:select={() => target = ''}
                 items={bookmarks.map(b => ({ id: b.StorageKey, text: `${b.Title} · ${b.Parent.Title}` }))} />
@@ -353,8 +367,8 @@
             {@const pref = snapshot.pref}
             <p>Next check: {snapshot.next} {pref.listFailures ? `· ${pref.listFailures} failed checks` : ''}</p>
             <div class="fieldgrid">
-                <label class="field"><span>Folder alias</span><input value={pref.alias || ''} onchange={e => configure({ alias: e.currentTarget.value.trim() })} /></label>
-                <label class="field"><span>Check interval</span>
+                <label class="field" title="As a user with duplicate series, I want a short folder alias, so downloaded files land in a tidy, recognisable folder."><span>Folder alias</span><input value={pref.alias || ''} onchange={e => configure({ alias: e.currentTarget.value.trim() })} /></label>
+                <label class="field" title="As a user who reads on a schedule, I want to control how often this series is checked for new chapters, so I am not spammed or left behind."><span>Check interval</span>
                     <ComboBox size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
                         selectedId={pref.cadence || 'adaptive'} on:select={event => configure({ cadence: event.detail.selectedId as SeriesPolicy['cadence'] })}
                         items={[
@@ -367,9 +381,9 @@
                         ]} />
                 </label>
                 {#if pref.cadence === 'custom'}
-                    <label class="field"><span>Days</span><input class="narrow" type="number" min="1" max="365" value={pref.days || defaultDays.Value} required onchange={e => e.currentTarget.reportValidity() && configure({ days: e.currentTarget.valueAsNumber })} /></label>
+                    <label class="field" title="As a user with a custom cadence, I want to set the exact number of days between checks, so the schedule matches the series release pattern."><span>Days</span><input class="narrow" type="number" min="1" max="365" value={pref.days || defaultDays.Value} required onchange={e => e.currentTarget.reportValidity() && configure({ days: e.currentTarget.valueAsNumber })} /></label>
                 {/if}
-                <label class="field"><span>Preferred source for this alternative</span>
+                <label class="field" title="As a user with the same series on two sites, I want to mark one as the preferred source, so downloads come from the copy I trust most."><span>Preferred source for this alternative</span>
                     <ComboBox size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
                         selectedId={pref.primary || ''} on:select={event => {
                             const primary = event.detail.selectedId;
@@ -382,23 +396,23 @@
                         }}
                         items={[{ id: '', text: 'Use this series first' }, ...bookmarks.filter(b => b !== selected && !policy.series[b.StorageKey]?.primary).map(b => ({ id: b.StorageKey, text: `${b.Title} · ${b.Parent.Title}` }))]} />
                 </label>
-                <label class="field"><span>Chapter number offset</span><input class="narrow" type="number" value={pref.offset || 0} onchange={e => configure({ offset: e.currentTarget.valueAsNumber || 0 })} /></label>
-                <label class="field"><span>Language code for ComicInfo</span><input value={pref.language || ''} onchange={e => configure({ language: e.currentTarget.value.trim() })} /></label>
-                <label class="field"><span>Ignore gaps (comma-separated)</span><input value={pref.ignored || ''} onchange={e => configure({ ignored: e.currentTarget.value })} /></label>
-                <label class="field"><span>Move bookmark to</span>
+                <label class="field" title="As a user whose site numbers chapters differently, I want an offset, so filenames match the numbering I expect."><span>Chapter number offset</span><input class="narrow" type="number" value={pref.offset || 0} onchange={e => configure({ offset: e.currentTarget.valueAsNumber || 0 })} /></label>
+                <label class="field" title="As a user reading a translated series, I want the ComicInfo language code set, so my reader shows the right language metadata."><span>Language code for ComicInfo</span><input value={pref.language || ''} onchange={e => configure({ language: e.currentTarget.value.trim() })} /></label>
+                <label class="field" title="As a user who knows some chapters will never appear, I want to ignore those gaps, so the downloader stops waiting for them."><span>Ignore gaps (comma-separated)</span><input value={pref.ignored || ''} onchange={e => configure({ ignored: e.currentTarget.value })} /></label>
+                <label class="field" title="As a user switching a series to a better site, I want to move this bookmark to the replacement, so settings and history carry over."><span>Move bookmark to</span>
                     <ComboBox size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
                         bind:selectedId={target}
                         items={bookmarks.filter(b => b !== selected && !b.IsOrphaned).map(b => ({ id: b.StorageKey, text: `${b.Title} · ${b.Parent.Title}` }))} />
                 </label>
-                <button class="dm-btn span2" disabled={!target || busy} onclick={() => act(migrate)}>Migrate bookmark</button>
+                <button class="dm-btn span2" title="As a user moving to a replacement bookmark, I want its settings merged, so I do not lose aliases or cadence." disabled={!target || busy} onclick={() => act(migrate)}>Migrate bookmark</button>
             </div>
         {/if}
         <div class="actions">
-            <button class="dm-btn" disabled={busy || !snapshot.repair} onclick={() => act(async () => {
+            <button class="dm-btn" title="As a user with missing or incomplete files, I want them re-queued, so the library is whole again." disabled={busy || !snapshot.repair} onclick={() => act(async () => {
                 const result = await manager.EnqueueWithOptions(library.repairs);
                 return result;
             }, 'Repair queue updated')}>Repair missing or incomplete ({snapshot.repair})</button>
-            <button class="dm-btn" disabled={busy || !snapshot.expired} onclick={() => {
+            <button class="dm-btn" title="As a user who has finished reading, I want old read archives cleaned up, so the drive does not fill with finished series." disabled={busy || !snapshot.expired} onclick={() => {
                 if (confirm('Delete unchanged, previously viewed archives older than the retention limit?')) {
                     void act(async () => alert(`${await auto.RemoveRead()} read archives removed`));
                 }
@@ -424,7 +438,8 @@
     .fieldgrid { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); gap: .5rem 1rem; align-items: center; margin-block: .6rem; }
     .fieldgrid .field { display: contents; }
     .fieldgrid .field > span { line-height: 1.3; }
-    .fieldgrid .field.check { grid-column: 1 / -1; display: flex; align-items: center; gap: .5rem; }
+    .checkrow { grid-column: 1 / -1; display: flex; gap: 2rem; flex-wrap: wrap; }
+    .checkitem { flex: 1 1 16rem; display: flex; align-items: center; justify-content: space-between; gap: .75rem; line-height: 1.3; }
     .fieldgrid .field input, .fieldgrid .field :global(.bx--combo-box) { width: 100%; }
     .fieldgrid .narrow { width: 7rem; justify-self: start; }
     .fieldgrid .span2 { grid-column: 1 / -1; justify-self: start; }

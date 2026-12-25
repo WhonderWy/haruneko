@@ -70,12 +70,12 @@
 
 {#if active}
     <div class="tools">
-        <label>Show
+        <label title="As a user triaging many websites, I want to filter by health status, so I can find the sites that need attention first.">Show
             <ComboBox id="website-status" size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
                 bind:selectedId={filter} on:select={() => page = 0}
                 items={[attention, ...states, 'All websites'].map(option => ({ id: option, text: option }))} />
         </label>
-        <label>Search websites or reasons
+        <label title="As a user hunting a specific failure, I want to search by website name or reason, so I can jump straight to it.">Search websites or reasons
             <input type="search" bind:value={search} oninput={() => page = 0} />
         </label>
         <span role="status">{rows.length} websites · {columns[sort]} {descending ? 'descending' : 'ascending'}</span>
@@ -83,6 +83,9 @@
     <DownloadPages count={rows.length} size={25} bind:page label="Websites" />
     <div class="table">
         <table aria-label="Website health and limits">
+            <colgroup>
+                <col style="width: 28%" /><col style="width: 14%" /><col style="width: 24%" /><col style="width: 22%" /><col style="width: 12%" />
+            </colgroup>
             <thead><tr>
                 {#each columns as column, index}
                     <th scope="col" aria-sort={sort === index ? descending ? 'descending' : 'ascending' : undefined}>
@@ -106,10 +109,10 @@
                             {#if site.limitedUntil > now}<small>Rate limit until {format(site.limitedUntil)}</small>{/if}
                         </td>
                         <td>
-                            <button aria-expanded={expanded === id} onclick={() => expanded = expanded === id ? '' : id}>Details</button>
-                            <button onclick={() => manager.Control(site.paused ? 'resume' : 'pause', undefined, id)}>{site.paused ? 'Resume' : 'Pause'}</button>
+                            <button title="As a user investigating a website, I want its failure history and limits, so I can see why it is struggling." aria-expanded={expanded === id} onclick={() => expanded = expanded === id ? '' : id}>Details</button>
+                            <button title="As a user who wants one site quiet, I want to pause or resume just this website, so other sites keep downloading." onclick={() => manager.Control(site.paused ? 'resume' : 'pause', undefined, id)}>{site.paused ? 'Resume' : 'Pause'}</button>
                             {#if status.includes('Suspended')}
-                                <button onclick={() => reactivate(id)}>Reactivate</button>
+                                <button title="As a user who fixed a site's problem, I want to reactivate it, so batch downloads resume for this website." onclick={() => reactivate(id)}>Reactivate</button>
                             {/if}
                         </td>
                     </tr>
@@ -123,14 +126,14 @@
                                 </p>
                             {/each}
                             <div class="tools">
-                                <label>Concurrent chapters<input type="number" min="1" max="8" required value={site.parallel || 1}
+                                <label title="As a user on a slow site, I want fewer concurrent chapters, so requests do not overwhelm the website.">Concurrent chapters<input type="number" min="1" max="8" required value={site.parallel || 1}
                                     onchange={e => e.currentTarget.reportValidity() && save(id, { parallel: e.currentTarget.valueAsNumber })} /></label>
-                                <label>Cooldown days (0 uses global)<input type="number" min="0" max="365" required value={site.cooldown || 0}
+                                <label title="As a user who wants a site left alone after failures, I want a per-site cooldown, so retries wait longer than the global rule.">Cooldown days (0 uses global)<input type="number" min="0" max="365" required value={site.cooldown || 0}
                                     onchange={e => e.currentTarget.reportValidity() && save(id, { cooldown: e.currentTarget.valueAsNumber })} /></label>
-                                <label><input type="checkbox" checked={site.sequential} onchange={e => save(id, { sequential: e.currentTarget.checked })} /> Download pages sequentially</label>
+                                <label title="As a user whose site breaks under parallel page loads, I want pages fetched one at a time, so chapters complete reliably."><input type="checkbox" checked={site.sequential} onchange={e => save(id, { sequential: e.currentTarget.checked })} /> Download pages sequentially</label>
                             </div>
-                            {#if !site.manual}<button onclick={() => save(id, { manual: true })}>Suspend batch downloads</button>{/if}
-                            <button onclick={() => manager.Control('retry', undefined, id)}>Retry failed chapters</button>
+                            {#if !site.manual}<button title="As a user who wants batch downloads stopped for one site, I want to suspend just this website, so manual downloads still work." onclick={() => save(id, { manual: true })}>Suspend batch downloads</button>{/if}
+                            <button title="As a user who fixed a site's problem, I want to retry its failed chapters, so only the failures are re-attempted." onclick={() => manager.Control('retry', undefined, id)}>Retry failed chapters</button>
                             {#each incidents.filter(event => event.site === id).slice(0, 5) as event}
                                 <p>{format(event.time)} · {event.series} · {event.result} · {event.detail || ''}</p>
                             {/each}
@@ -164,9 +167,8 @@
     table { width: 100%; min-width: 42rem; table-layout: fixed; line-height: 1.4; }
     th, td { padding: .5rem; vertical-align: top; text-align: left; border-bottom: 1px solid var(--cds-border-subtle, #888); }
     th { font-weight: 600; }
-    th:nth-child(3) { width: 24%; }
-    th:nth-child(2) { width: 16%; }
-    th button { background: transparent; border: 0; padding: 0; font-weight: inherit; }
+    th button { background: transparent; border: 0; padding: 0; font-weight: inherit; height: auto; margin: 0; }
+    th:last-child { text-align: left; vertical-align: middle; }
     thead th, .detail { background: var(--cds-layer-accent, #444); }
     small { display: block; font-size: .75rem; font-weight: normal; color: var(--cds-text-secondary); }
     .badge { display: block; width: fit-content; padding: .1rem .4rem; margin-bottom: .2rem; border-left: 3px solid var(--cds-border-strong); }

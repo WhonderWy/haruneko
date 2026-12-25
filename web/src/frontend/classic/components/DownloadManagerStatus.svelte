@@ -57,17 +57,33 @@
 {#if isModalOpen}
     <Modal id="downloadModal" bind:open={isModalOpen} size="lg" passiveModal hasScrollingContent
         on:open={() => {
-            const container = document.querySelector<HTMLElement>('#downloadModal .bx--modal-container');
-            if (!container) return;
-            container.style.width = `${UiState.downloadModal.width}px`;
-            container.style.height = `${UiState.downloadModal.height}px`;
+            const dialog = document.querySelector<HTMLElement>('#downloadModal .bx--modal');
+            if (!dialog) return;
+            dialog.style.width = `${UiState.downloadModal.width}px`;
+            dialog.style.height = `${UiState.downloadModal.height}px`;
+            // Only user-initiated resizes are persisted: layout changes from
+            // switching tabs must not shrink the modal or re-anchor it.
+            let userResizing = false;
+            const onPointerDown = (event: PointerEvent) => {
+                const rect = dialog.getBoundingClientRect();
+                if (event.clientX > rect.right - 12 && event.clientY > rect.bottom - 12) userResizing = true;
+            };
+            const onPointerUp = () => { userResizing = false; };
+            dialog.addEventListener('pointerdown', onPointerDown);
+            window.addEventListener('pointerup', onPointerUp);
             const observer = new ResizeObserver(entries => {
+                if (!userResizing) return;
                 const rect = entries[0].contentRect;
                 if (rect.width && rect.height) UiState.setDownloadModal({ width: Math.round(rect.width), height: Math.round(rect.height) });
             });
-            observer.observe(container);
+            observer.observe(dialog);
             const cleanup = new MutationObserver(() => {
-                if (!document.body.contains(container)) { observer.disconnect(); cleanup.disconnect(); }
+                if (!document.body.contains(dialog)) {
+                    observer.disconnect();
+                    dialog.removeEventListener('pointerdown', onPointerDown);
+                    window.removeEventListener('pointerup', onPointerUp);
+                    cleanup.disconnect();
+                }
             });
             cleanup.observe(document.body, { childList: true, subtree: true });
         }}
@@ -177,12 +193,16 @@
     }
 
     :global(#downloadModal .bx--modal-container) {
+        align-items: flex-start;
+        padding-top: 2rem;
+    }
+    :global(#downloadModal .bx--modal) {
         resize: both;
         overflow: auto;
         min-width: 40rem;
         min-height: 24rem;
         max-width: calc(100vw - 2rem);
-        max-height: calc(100vh - 2rem);
+        max-height: calc(100vh - 4rem);
     }
     :global(#downloadModal .bx--modal-content) {
         display: flex;

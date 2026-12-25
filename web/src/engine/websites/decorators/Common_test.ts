@@ -61,6 +61,8 @@ describe('FetchChaptersSinglePageJS', () => {
         const wrapped = fetchMocks.FetchWindowScript.mock.calls[0][1] as string;
         expect(wrapped).toContain('CHAPTER_SCRIPT_MARKER');
         expect(wrapped).toContain(`closest('li, tr, [role="listitem"]')`);
+        expect(wrapped).toContain('classLabels');
+        expect(wrapped).toContain('lock(?:ed)?|premium|ticket|coin|paid|free');
         expect(chapters).toHaveLength(3);
         expect(chapters[0].Identifier).toBe('/manga/official/573000610/11444');
         expect(chapters[0].Title).toBe('第18回');

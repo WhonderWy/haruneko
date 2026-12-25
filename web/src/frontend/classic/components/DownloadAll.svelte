@@ -11,7 +11,7 @@
 
 <div class:compact class:inline>
     <button disabled={busy} onclick={() => scheduler.CheckAndDownload()}
-        title="Download missing chapters from all bookmarked series, including viewed chapters">Download ALL series</button>
+        title="As a user who wants everything up to date, I want to download missing chapters from all bookmarked series, including viewed chapters, so my library is complete in one go.">Download ALL series</button>
     {#if busy}
         <button class="stop" onclick={() => scheduler.Cancel()}>Stop scan</button>
         {#if !compact}

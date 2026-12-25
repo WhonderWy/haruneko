@@ -503,7 +503,15 @@ function WrapChapterScript(script: string): string {
                 if (!anchor) return entry;
                 const row = anchor.closest('li, tr, [role="listitem"]') ?? anchor;
                 const text = row.textContent?.replace(/\\s+/g, ' ').trim();
-                return text ? { ...entry, text } : entry;
+                if (!text) return entry;
+                // HTML classes also act as indicators (e.g. free, paid, locked).
+                const classLabels = new Set();
+                for (const el of row.querySelectorAll('*')) {
+                    for (const name of el.classList) {
+                        if (/(?:^|[-_])(?:lock(?:ed)?|premium|ticket|coin|paid|free)(?:$|[-_])/i.test(name)) classLabels.add(name);
+                    }
+                }
+                return classLabels.size ? { ...entry, text, labels: [...classLabels] } : { ...entry, text };
             });
         } catch {
             return entries;

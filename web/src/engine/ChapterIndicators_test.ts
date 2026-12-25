@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchRow, rowFromText } from './ChapterIndicators';
+import { classTokenAccess, matchRow, rowFromText } from './ChapterIndicators';
 
 describe('rowFromText', () => {
     it('keeps rental-coin evidence as paid while preserving the raw row text', () => {
@@ -29,5 +29,29 @@ describe('rowFromText', () => {
     it('recognizes standalone Japanese status labels', () => {
         expect(rowFromText('第1回', '第1回 未公開').labels).toContain('未公開');
         expect(matchRow('第1回', rowFromText('第1回', '第1回 未公開'))).toMatchObject({ access: 'unreleased' });
+    });
+});
+
+describe('HTML class indicators', () => {
+    it('maps exact paid and lock-like class names to access', () => {
+        expect(classTokenAccess('paid')).toBe('paid');
+        expect(classTokenAccess('PAID')).toBe('paid');
+        expect(classTokenAccess('locked')).toBe('restricted');
+        expect(classTokenAccess('premium')).toBe('restricted');
+        expect(classTokenAccess('free')).toBeUndefined();
+        expect(classTokenAccess('free-item')).toBeUndefined();
+        expect(classTokenAccess('LOCKED-EXAMPLE')).toBeUndefined();
+        expect(classTokenAccess('thumbnail')).toBeUndefined();
+    });
+
+    it('demotes chapters flagged by a paid class, but not a free class', () => {
+        expect(matchRow('Chapter 1', { text: 'Chapter 1', labels: ['paid'] })).toMatchObject({ label: 'paid', access: 'paid' });
+        expect(matchRow('Chapter 1', { text: 'Chapter 1', labels: ['locked'] })).toMatchObject({ access: 'restricted' });
+        expect(matchRow('Chapter 1', { text: 'Chapter 1', labels: ['free'] })).toBeUndefined();
+        expect(matchRow('Chapter 1', rowFromText('Chapter 1', 'Chapter 1', ['paid']))).toMatchObject({ access: 'paid' });
+    });
+
+    it('respects disabled rules for class indicators', () => {
+        expect(matchRow('Chapter 1', { text: 'Chapter 1', labels: ['paid'] }, { disabled: ['paid'] })).toBeUndefined();
     });
 });
