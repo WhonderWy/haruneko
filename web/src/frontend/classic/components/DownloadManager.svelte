@@ -1,36 +1,22 @@
 <script lang="ts">
     import { onMount, tick } from 'svelte';
     import { CopyButton } from 'carbon-components-svelte';
-    import Clean from 'carbon-icons-svelte/lib/Clean.svelte';
-    import CopyLink from 'carbon-icons-svelte/lib/CopyLink.svelte';
-    import DocumentImport from 'carbon-icons-svelte/lib/DocumentImport.svelte';
-    import RetryFailed from 'carbon-icons-svelte/lib/RetryFailed.svelte';
-    import TrashCan from 'carbon-icons-svelte/lib/TrashCan.svelte';
     import { Status, type DownloadTask } from '../../../engine/DownloadTask';
     import type { DownloadQueue } from '../stores/DownloadQueue.svelte';
     import { UiState } from '../stores/UiState.svelte';
-    import DownloadAll from './DownloadAll.svelte';
     import DownloadDashboard from './DownloadDashboard.svelte';
     import DownloadManagerTask from './DownloadManagerTask.svelte';
     import DownloadPages from './DownloadPages.svelte';
     import DownloadWebsites from './DownloadWebsites.svelte';
-    import MultiURLImportModal from './MultiURLImportModal.svelte';
     import { needsAttention, websiteStates } from './WebsiteHealth';
 
-    let { queue, onClearFinished, onRetryFailed, onDeleteAll }: {
-        queue: DownloadQueue;
-        onClearFinished: () => void;
-        onRetryFailed: () => void;
-        onDeleteAll: () => void;
-    } = $props();
+    let { queue }: { queue: DownloadQueue } = $props();
     const manager = HakuNeko.DownloadManager;
     const policy = manager.Policy;
     const auto = HakuNeko.AutoDownloadScheduler;
     const tabs = ['Queue', 'Websites', 'Failures', 'Library', 'Indicators', 'Settings & History'] as const;
     type Tab = typeof tabs[number];
     let tab = $state<Tab>((tabs as readonly string[]).includes(UiState.downloadTab) ? UiState.downloadTab as Tab : 'Queue');
-    let addMediaOpen = $state(false);
-    let isMultiURLModalOpen = $state(false);
     let panel: HTMLDivElement;
     const positions = new Map<Tab, number>();
     let taskerror = $state<DownloadTask>();
@@ -39,7 +25,6 @@
     let pages = $state<Record<string, number>>({});
     const counts = $derived(queue.counts);
     let report = $state.raw(auto.Report.Value);
-    let paused = $state(policy.settings.paused);
     let warning = $state(policy.warning);
     let now = $state(Date.now());
     let revision = $state(policy.Changed.Value);
@@ -69,7 +54,6 @@
         const refresh = () => {
             frame = undefined;
             revision = policy.Changed.Value;
-            paused = policy.settings.paused;
             warning = policy.warning;
             now = Date.now();
             failures = readFailures();
@@ -115,28 +99,8 @@
     }
 </script>
 
-<MultiURLImportModal bind:isModalOpen={isMultiURLModalOpen} />
 <div id="downloadmanager">
     <header>
-        <div class="toolbar">
-            <div class="menuwrap">
-                <button class="dm-btn" title="As a user starting from a link, I want to add a series directly, so I do not have to browse the site list." aria-haspopup="menu" aria-expanded={addMediaOpen} onclick={() => addMediaOpen = !addMediaOpen}>Add media</button>
-                {#if addMediaOpen}
-                    <div class="menu" role="menu">
-                        <button role="menuitem" title="As a user who copied a manga URL, I want to paste it, so the series opens straight away." onclick={() => { addMediaOpen = false; document.dispatchEvent(new Event('media-paste-url')); }}><CopyLink size={16} /> Paste media link</button>
-                        <button role="menuitem" title="As a user with many URLs, I want to import them all at once, so I do not paste them one by one." onclick={() => { addMediaOpen = false; isMultiURLModalOpen = true; }}><DocumentImport size={16} /> Import multiple URLs</button>
-                    </div>
-                {/if}
-            </div>
-            <DownloadAll inline />
-            <button class="dm-btn" title="As a user who needs the queue quiet, I want to pause or resume every download at once, so I control the whole queue." onclick={() => manager.Control(paused ? 'resume' : 'pause')}>{paused ? 'Resume all' : 'Pause all'}</button>
-            <button class="dm-btn icon" title="Clear finished tasks from the queue" aria-label="Clear finished tasks" onclick={onClearFinished}><Clean size={16} /></button>
-            <button class="dm-btn icon" title="Retry all failed tasks" aria-label="Retry failed tasks" onclick={onRetryFailed}><RetryFailed size={16} /></button>
-            <button class="dm-btn icon" title="Delete all tasks and discard their unfinished pages" aria-label="Delete all tasks" onclick={onDeleteAll}><TrashCan size={16} /></button>
-            <span class="divider" aria-hidden="true"></span>
-            <button class="dm-btn" disabled={!!report && !report.finished} title="Refresh chapter lists only — queues nothing" onclick={() => auto.Run('check')}>Check for updates</button>
-            {#if report?.finished}<span class="lastcheck">Last check {new Date(report.finished).toLocaleString()}</span>{/if}
-        </div>
         <div class="statusline">
             <progress aria-label="Chapters completed" max={queue.total || 1} value={counts.completed}></progress>
             <span>{counts.downloading + counts.processing} active · {counts.queued} queued · {counts.paused} paused · {counts.completed} completed · {counts.failed} failed</span>
@@ -186,8 +150,8 @@
     </div>
     {#if taskerror}
         <aside id="taskerrors">
-            <button title="As a user done reading the errors, I want to close this panel, so I can get back to the queue." onclick={() => taskerror = undefined}>Close errors</button>
-            <CopyButton text="Copy error messages" title="As a user reporting a bug, I want to copy the full error text, so I can paste it into a report." copy={() => copyErrors(taskerror)} />
+            <button title="Closes the error panel and returns to the queue." onclick={() => taskerror = undefined}>Close errors</button>
+            <CopyButton text="Copy error messages" title="Copies the full error text for a bug report." copy={() => copyErrors(taskerror)} />
             <h4>{taskerror.Media.Title}</h4>
             {#each taskerror.Errors.Value as error}
                 <div>{error.message}</div>
@@ -201,22 +165,8 @@
 <style>
     #downloadmanager { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; font-size: .875rem; }
     header { flex-shrink: 0; padding-bottom: .25rem; }
-    .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
     .statusline { display: flex; align-items: center; gap: .75rem; }
     .statusline progress { flex: 1; min-width: 8rem; }
-    .dm-btn { height: 2.25rem; padding: 0 .75rem; display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
-        color: inherit; background: var(--cds-layer, #333); border: 1px solid var(--cds-border-strong, #888); cursor: pointer; }
-    :global(.dm-btn.icon) { width: 2.25rem; padding: 0; }
-    .dm-btn:hover:enabled { background: var(--cds-layer-hover, #555); }
-    .dm-btn:disabled { opacity: .55; cursor: default; }
-    #downloadmanager :global(.inline > button) { height: 2.25rem; padding: 0 .75rem; }
-    .menuwrap { position: relative; display: inline-flex; }
-    .menu { position: absolute; top: calc(100% + .25rem); left: 0; z-index: 10; display: flex; flex-direction: column; min-width: 14rem;
-        background: var(--cds-layer, #333); border: 1px solid var(--cds-border-strong, #888); }
-    .menu button { display: flex; align-items: center; gap: .5rem; height: 2.25rem; padding: 0 .75rem; color: inherit; background: transparent; border: none; cursor: pointer; text-align: left; }
-    .menu button:hover { background: var(--cds-layer-hover, #555); }
-    .divider { align-self: stretch; width: 1px; margin: .25rem 0; background: var(--cds-border-strong, #888); }
-    .lastcheck { color: var(--cds-text-secondary); font-size: .8rem; }
     [role=tablist] { display: flex; flex: none; overflow-x: auto; border-bottom: 1px solid var(--cds-border-subtle); }
     [role=tab] { flex: 1 0 auto; border: none; border-bottom: 3px solid transparent; padding: .75rem; }
     [role=tab][aria-selected=true] { border-color: var(--cds-link-primary, #78a9ff); font-weight: 600; }

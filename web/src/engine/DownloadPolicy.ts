@@ -131,16 +131,24 @@ export class DownloadPolicy {
         return channels.some(h => h?.failures) ? 'degraded' : 'healthy';
     }
 
-    Blocked(id: string) {
-        return ['suspended', 'rate limited'].includes(this.Status(id));
+    // A suspension only blocks its own channel: a chapter-list outage must
+    // not stop media downloads, and a media outage must not stop list checks.
+    // Manual suspension and rate limits still block the whole site.
+    Blocked(id: string, channel?: Channel) {
+        const site = this.sites[id];
+        if (site?.manual || site?.limitedUntil > Date.now()) return true;
+        if (channel) return !!site?.[channel]?.until && site[channel].until > Date.now();
+        return [site?.list, site?.media].some(h => h?.until > Date.now());
     }
 
     CanStart(id: string, channel: Channel) {
-        if (this.Blocked(id)) return false;
-        if (this.Status(id) !== 'testing') return true;
+        if (this.Blocked(id, channel)) return false;
+        const site = this.Site(id);
+        const down = (c: Channel) => !!site[c]?.until && site[c].until <= Date.now();
+        if (!down('list') && !down('media')) return true;
         if (this.operations.get(id)) return false;
-        // The list probe takes priority when both channels are down.
-        return channel === (this.Site(id).list?.until ? 'list' : 'media');
+        // When both channels are recovering, probe the list first.
+        return down('list') ? channel === 'list' : channel === 'media';
     }
 
     Begin(id: string) {

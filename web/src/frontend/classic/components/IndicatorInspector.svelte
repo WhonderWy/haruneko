@@ -81,7 +81,7 @@
     <h3>Indicator Inspector</h3>
     {#if open}
     <p>Run Check for updates to load bookmarked chapters. Japanese status labels can exclude chapters from batches. Explicit website access takes priority.</p>
-    <label class="field" title="As a user tuning one site's indicators, I want to pick the website, so rules apply only where the labels appear.">Website
+    <label class="field" title="Picks the website — indicator rules apply only where those labels appear.">Website
         <ComboBox id="indicator-site" size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
             selectedId={site} on:select={event => select(event.detail.selectedId)}
             items={[...sites].map(([id, group]) => ({ id, text: `${group[0].Parent.Title} (${group.length} series)` }))} />
@@ -89,8 +89,8 @@
     {#if sites.has(site)}
         <p>{chapters.length} loaded chapters. Check a label to skip matches. Built-in rules match standalone labels. Custom rules match literal text anywhere in the row or its labels.</p>
         <form onsubmit={event => { event.preventDefault(); add(); }}>
-            <label title="As a user who sees a custom status word on this site, I want to add it as a rule, so matching chapters are skipped from batches.">Custom phrase<input id="indicator-phrase" maxlength="100" bind:value={phrase} /></label>
-            <button title="As a user adding a custom rule, I want to preview which chapters it would skip, so I can check it before applying." disabled={!normalizeLabel(phrase)}>Preview phrase</button>
+            <label title="Custom phrase — matching chapters are skipped from batches by this status word.">Custom phrase<input id="indicator-phrase" maxlength="100" bind:value={phrase} /></label>
+            <button title="Previews which chapters the rule would skip — check the impact before applying." disabled={!normalizeLabel(phrase)}>Preview phrase</button>
         </form>
         <ul>
             {#each rows.slice(0, limit) as row (row.label)}
@@ -101,18 +101,18 @@
                             onchange={event => toggle(row.label, row.builtin, event.currentTarget.checked)} />
                         <strong>{row.label}</strong> · {row.count} {row.builtin ? '· Built-in' : custom ? '· Custom' : ''}
                     </label>
-                    {#if custom}<button title="As a user who added a rule by mistake, I want to remove it, so the label stops filtering chapters." onclick={() => toggle(row.label, false, false, true)}>Remove</button>{/if}
+                    {#if custom}<button title="Removes this custom rule — the label stops filtering chapters." onclick={() => toggle(row.label, false, false, true)}>Remove</button>{/if}
                     {#if row.examples.length}<p>{row.examples.join(' / ')}</p>{/if}
                 </li>
             {/each}
         </ul>
-        {#if rows.length > limit}<button title="As a user reviewing many labels, I want to see more at a time, so I do not have to scroll through a long list." onclick={() => limit += 30}>Show more labels</button>{/if}
+        {#if rows.length > limit}<button title="Shows 30 more labels — reviews the full label set without endless scrolling." onclick={() => limit += 30}>Show more labels</button>{/if}
         <p id="indicator-preview" aria-live="polite">Preview: {preview.skipped.length} newly skipped · {preview.restored.length} no longer filtered by text</p>
         {#each preview.skipped.slice(0, 3) as name}<p>Skip: {name}</p>{/each}
         {#each preview.restored.slice(0, 3) as name}<p>Reconsider: {name}</p>{/each}
         {#if !validRules(draft)}<p>Use up to 100 rules of 100 characters each.</p>{/if}
-        <button id="indicator-apply" title="As a user who edited indicator rules, I want to apply them, so future batch downloads respect the new filtering." disabled={!validRules(draft) || JSON.stringify(saved) === JSON.stringify(draft)} onclick={apply}>Apply rules</button>
-        <button title="As a user who changed their mind, I want to discard edits, so the saved rules stay as they were." onclick={() => select(site)}>Discard changes</button>
+        <button id="indicator-apply" title="Applies the edited rules — future batch downloads respect the new filtering." disabled={!validRules(draft) || JSON.stringify(saved) === JSON.stringify(draft)} onclick={apply}>Apply rules</button>
+        <button title="Discards edits — saved rules stay exactly as they were." onclick={() => select(site)}>Discard changes</button>
         <p role="status">{message}</p>
     {/if}
     {/if}

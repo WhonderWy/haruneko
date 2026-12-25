@@ -81,7 +81,7 @@
                             size="small"
                             icon={WarningHexFilled}
                             iconDescription={job.Errors.Value[0]?.message || 'error message missing'}
-                            title="As a user debugging a failed chapter, I want to see the full error messages, so I can report or fix the problem."
+                            title="Shows the full error messages for this chapter."
                             on:click={(e) => {
                                 taskerror = job;
                                 e.stopPropagation();
@@ -94,21 +94,21 @@
     </div>
     <div class="action">
         {#if status === Status.Queued}
-            <button title="As a user who needs one chapter now, I want to move it to the front, so it downloads before the rest." onclick={() => HakuNeko.DownloadManager.Control('first', job)}>Move first</button>
+            <button title="Moves this chapter to the front of the queue." onclick={() => HakuNeko.DownloadManager.Control('first', job)}>Move first</button>
         {/if}
         {#if status === Status.Queued || status === Status.Downloading}
-            <button title="As a user who wants this chapter later, I want to pause just it, so other downloads keep going." onclick={() => HakuNeko.DownloadManager.Control('pause', job)}>Pause</button>
+            <button title="Pauses just this chapter — other downloads keep going." onclick={() => HakuNeko.DownloadManager.Control('pause', job)}>Pause</button>
         {:else if status === Status.Paused}
-            <button title="As a user who paused a chapter, I want to resume it, so it joins the queue again." onclick={() => HakuNeko.DownloadManager.Control('resume', job)}>Resume</button>
+            <button title="Resumes this paused chapter." onclick={() => HakuNeko.DownloadManager.Control('resume', job)}>Resume</button>
         {:else if status === Status.Failed}
-            <button title="As a user who fixed a failure, I want to retry this chapter, so only it is re-attempted." onclick={() => HakuNeko.DownloadManager.Control('retry', job)}>Retry</button>
+            <button title="Retries only this chapter — the rest of the queue is untouched." onclick={() => HakuNeko.DownloadManager.Control('retry', job)}>Retry</button>
         {/if}
         <Button
             kind="ghost"
             size="small"
             icon={TrashCan}
             iconDescription="Delete"
-            title="As a user who no longer wants this chapter, I want to delete just this task, so the rest of the queue is untouched."
+            title="Deletes just this task — the rest of the queue is untouched."
             on:click={(e) => {
                 window.HakuNeko.DownloadManager.Dequeue(job);
                 e.stopPropagation();

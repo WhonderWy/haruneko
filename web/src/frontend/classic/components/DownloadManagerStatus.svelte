@@ -5,15 +5,40 @@
         Modal,
         ProgressBar,
     } from 'carbon-components-svelte';
+    import Clean from 'carbon-icons-svelte/lib/Clean.svelte';
     import CloudDownload from 'carbon-icons-svelte/lib/CloudDownload.svelte';
+    import CopyLink from 'carbon-icons-svelte/lib/CopyLink.svelte';
+    import DocumentImport from 'carbon-icons-svelte/lib/DocumentImport.svelte';
+    import RetryFailed from 'carbon-icons-svelte/lib/RetryFailed.svelte';
+    import TrashCan from 'carbon-icons-svelte/lib/TrashCan.svelte';
     import { Status } from '../../../engine/DownloadTask';
     import { DownloadQueue } from '../stores/DownloadQueue.svelte';
     import { UiState } from '../stores/UiState.svelte';
+    import DownloadAll from './DownloadAll.svelte';
     import DownloadManager from './DownloadManager.svelte';
+    import MultiURLImportModal from './MultiURLImportModal.svelte';
 
     const manager = HakuNeko.DownloadManager;
+    const policy = manager.Policy;
+    const auto = HakuNeko.AutoDownloadScheduler;
     const queue = new DownloadQueue();
     onDestroy(() => queue.Destroy());
+    let paused = $state(policy.settings.paused);
+    let report = $state.raw(auto.Report.Value);
+    let addMediaOpen = $state(false);
+    let isMultiURLModalOpen = $state(false);
+    $effect(() => {
+        const refresh = () => {
+            paused = policy.settings.paused;
+            report = auto.Report.Value;
+        };
+        policy.Changed.Subscribe(refresh);
+        auto.Report.Subscribe(refresh);
+        return () => {
+            policy.Changed.Unsubscribe(refresh);
+            auto.Report.Unsubscribe(refresh);
+        };
+    });
     const currentDownload = $derived(queue.current);
     const { completed, failed, queued, downloading, processing } = $derived(queue.counts);
     const active = $derived(downloading + processing);
@@ -57,7 +82,10 @@
 {#if isModalOpen}
     <Modal id="downloadModal" bind:open={isModalOpen} size="lg" passiveModal hasScrollingContent
         on:open={() => {
-            const dialog = document.querySelector<HTMLElement>('#downloadModal .bx--modal');
+            // Carbon's dialog box is `.bx--modal-container` itself; the Modal
+            // `id` only feeds derived label/heading/body ids, so locate it
+            // through the body id.
+            const dialog = document.querySelector<HTMLElement>('.bx--modal-container:has(#bx--modal-body--downloadModal)');
             if (!dialog) return;
             dialog.style.width = `${UiState.downloadModal.width}px`;
             dialog.style.height = `${UiState.downloadModal.height}px`;
@@ -87,12 +115,32 @@
             });
             cleanup.observe(document.body, { childList: true, subtree: true });
         }}
-        ><DownloadManager {queue} onClearFinished={() => deleteTasks(Status.Completed)} onRetryFailed={retryTasks} onDeleteAll={clearTasks} />
-        <div slot="heading">
-            Download Tasks
+        ><DownloadManager {queue} />
+        <div slot="heading" class="headingrow">
+            <span class="headingtitle">Download Tasks</span>
+            <div class="menuwrap">
+                <button class="dm-btn primary" title="Add a series directly from a link — no browsing the site list required." aria-haspopup="menu" aria-expanded={addMediaOpen} onclick={() => addMediaOpen = !addMediaOpen}>Add media</button>
+                {#if addMediaOpen}
+                    <div class="menu" role="menu">
+                        <button role="menuitem" title="Paste a copied manga URL — the series opens straight away." onclick={() => { addMediaOpen = false; document.dispatchEvent(new Event('media-paste-url')); }}><CopyLink size={16} /> Paste media link</button>
+                        <button role="menuitem" title="Import many URLs at once — one paste instead of one-by-one entry." onclick={() => { addMediaOpen = false; isMultiURLModalOpen = true; }}><DocumentImport size={16} /> Import multiple URLs</button>
+                    </div>
+                {/if}
+            </div>
+            <DownloadAll inline />
+            <button class="dm-btn" title="Pauses or resumes the whole queue at once." onclick={() => manager.Control(paused ? 'resume' : 'pause')}>{paused ? 'Resume all' : 'Pause all'}</button>
+            <span class="divider" aria-hidden="true"></span>
+            <button class="dm-btn icon" title="Clear finished tasks from the queue" aria-label="Clear finished tasks" onclick={() => deleteTasks(Status.Completed)}><Clean size={16} /></button>
+            <button class="dm-btn icon" title="Retry all failed tasks" aria-label="Retry failed tasks" onclick={retryTasks}><RetryFailed size={16} /></button>
+            <span class="divider" aria-hidden="true"></span>
+            <button class="dm-btn icon danger" title="Delete all tasks and discard their unfinished pages" aria-label="Delete all tasks" onclick={() => clearTasks()}><TrashCan size={16} /></button>
+            <span class="divider" aria-hidden="true"></span>
+            <button class="dm-btn" disabled={!!report && !report.finished} title="Refresh chapter lists only — queues nothing" onclick={() => auto.Run('check')}>Check for updates</button>
+            {#if report?.finished}<span class="lastcheck">Last check {new Date(report.finished).toLocaleString()}</span>{/if}
         </div>
     </Modal>
 {/if}
+<MultiURLImportModal bind:isModalOpen={isMultiURLModalOpen} />
 <ClickableTile on:click={() => (isModalOpen = true)}>
     <div id="tasksstatus">
         <div class="label">
@@ -192,17 +240,37 @@
         background: var(--cds-background-active);
     }
 
-    :global(#downloadModal .bx--modal-container) {
-        align-items: flex-start;
-        padding-top: 2rem;
-    }
-    :global(#downloadModal .bx--modal) {
+    .headingrow { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+    .headingtitle { font-size: inherit; font-weight: inherit; }
+    .dm-btn { height: 2.25rem; padding: 0 .75rem; display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+        color: inherit; background: var(--cds-layer, #333); border: 1px solid var(--cds-border-strong, #888); cursor: pointer; }
+    .dm-btn.icon { width: 2.25rem; padding: 0; }
+    .dm-btn.primary { background: var(--cds-button-primary, #0f62fe); border-color: var(--cds-button-primary, #0f62fe); color: var(--cds-text-on-color, #fff); }
+    .dm-btn.primary:hover:enabled { background: var(--cds-button-primary-hover, #0050e6); }
+    .dm-btn.danger { background: var(--cds-button-danger-primary, #da1e28); border-color: var(--cds-button-danger-primary, #da1e28); color: var(--cds-text-on-color, #fff); }
+    .dm-btn.danger:hover:enabled { background: var(--cds-button-danger-hover, #b81921); }
+    .dm-btn:hover:enabled { background: var(--cds-layer-hover, #555); }
+    .dm-btn.primary:hover:enabled, .dm-btn.danger:hover:enabled { background: var(--cds-button-primary-hover, #0050e6); }
+    .dm-btn.danger:hover:enabled { background: var(--cds-button-danger-hover, #b81921); }
+    .dm-btn:disabled { opacity: .55; cursor: default; }
+    .headingrow :global(.inline > button) { height: 2.25rem; padding: 0 .75rem; }
+    .menuwrap { position: relative; display: inline-flex; }
+    .menu { position: absolute; top: calc(100% + .25rem); left: 0; z-index: 10; display: flex; flex-direction: column; min-width: 14rem;
+        background: var(--cds-layer, #333); border: 1px solid var(--cds-border-strong, #888); }
+    .menu button { display: flex; align-items: center; gap: .5rem; height: 2.25rem; padding: 0 .75rem; color: inherit; background: transparent; border: none; cursor: pointer; text-align: left; }
+    .menu button:hover { background: var(--cds-layer-hover, #555); }
+    .divider { align-self: stretch; width: 1px; margin: .25rem 0; background: var(--cds-border-strong, #888); }
+    .lastcheck { color: var(--cds-text-secondary); font-size: .8rem; }
+
+    :global(.bx--modal-container:has(#bx--modal-body--downloadModal)) {
+        top: 2rem;
         resize: both;
-        overflow: auto;
+        overflow: hidden;
         min-width: 40rem;
         min-height: 24rem;
         max-width: calc(100vw - 2rem);
         max-height: calc(100vh - 4rem);
+        grid-template-rows: auto minmax(0, 1fr) auto;
     }
     :global(#downloadModal .bx--modal-content) {
         display: flex;

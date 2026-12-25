@@ -100,6 +100,19 @@ describe('download policies', () => {
         expect(policy.Status('site')).toBe('healthy');
     });
 
+    it('keeps a suspended channel from blocking the other channel', async () => {
+        const policy = new DownloadPolicy(storage());
+        await policy.Ready;
+        policy.Suspend('site', 'list', 'Series', 'chapter list outage');
+        expect(policy.Blocked('site', 'list')).toBe(true);
+        expect(policy.Blocked('site', 'media')).toBe(false);
+        expect(policy.CanStart('site', 'media')).toBe(true);
+        expect(policy.CanStart('site', 'list')).toBe(false);
+        policy.Suspend('site', 'media', 'Series', 'media outage');
+        expect(policy.Blocked('site', 'media')).toBe(true);
+        expect(policy.Blocked('site')).toBe(true);
+    });
+
     it('does not penalize websites for local errors, missing chapters, or cancellation', async () => {
         const policy = new DownloadPolicy(storage());
         await policy.Ready;

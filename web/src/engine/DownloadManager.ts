@@ -316,7 +316,7 @@ export class DownloadManager {
                 && (failure?.retry || options.recovered && this.Recovered(key) || options.probeKey === key && this.ProbeCandidate(key));
             let reason: string;
             if (existing && (this.active.has(task) || ![Status.Failed, Status.Completed].includes(task.Status.Value))) reason = 'in queue';
-            else if (!manual && this.Policy.Blocked(site)) reason = this.Policy.Status(site);
+            else if (!manual && this.Policy.Blocked(site, media instanceof Chapter ? 'media' : 'list')) reason = this.Policy.Status(site);
             else if (restricted) reason = restricted;
             else if (!manual && failure?.hold) reason = failure.hold;
             else if (!manual && this.scheduler?.IsDownloaded(key)) reason = 'downloaded';
