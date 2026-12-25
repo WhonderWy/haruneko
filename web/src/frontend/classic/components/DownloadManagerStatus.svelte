@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onDestroy } from 'svelte';
+    import { onDestroy, tick } from 'svelte';
     import {
         ClickableTile,
         Modal,
@@ -44,6 +44,48 @@
     const active = $derived(downloading + processing);
     let progress = $state(0);
     let isModalOpen = $state(false);
+    // Apply the persisted modal size once the DOM is committed. Carbon's
+    // `on:open` fires from a reactive statement before the dialog is in the
+    // DOM, so sizing there silently did nothing and the modal fell back to
+    // content-driven height. Height now comes from CSS variables only, so
+    // switching tabs can scroll the content but never resize the box.
+    $effect(() => {
+        if (!isModalOpen) return;
+        let disposed = false;
+        let observer: ResizeObserver | undefined;
+        let dialog: HTMLElement | undefined;
+        let userResizing = false;
+        const onPointerDown = (event: PointerEvent) => {
+            if (!dialog) return;
+            const rect = dialog.getBoundingClientRect();
+            if (event.clientX > rect.right - 12 && event.clientY > rect.bottom - 12) userResizing = true;
+        };
+        const onPointerUp = () => { userResizing = false; };
+        void tick().then(() => {
+            if (disposed) return;
+            // Carbon's dialog box is `.bx--modal-container` itself; the Modal
+            // `id` only feeds derived label/heading/body ids, so locate it
+            // through the body id.
+            dialog = document.querySelector<HTMLElement>('.bx--modal-container:has(#bx--modal-body--downloadModal)') ?? undefined;
+            if (!dialog) return;
+            dialog.style.setProperty('--dm-modal-width', `${UiState.downloadModal.width}px`);
+            dialog.style.setProperty('--dm-modal-height', `${UiState.downloadModal.height}px`);
+            dialog.addEventListener('pointerdown', onPointerDown);
+            window.addEventListener('pointerup', onPointerUp);
+            observer = new ResizeObserver(entries => {
+                if (!userResizing) return;
+                const rect = entries[0].contentRect;
+                if (rect.width && rect.height) UiState.setDownloadModal({ width: Math.round(rect.width), height: Math.round(rect.height) });
+            });
+            observer.observe(dialog);
+        });
+        return () => {
+            disposed = true;
+            observer?.disconnect();
+            dialog?.removeEventListener('pointerdown', onPointerDown);
+            window.removeEventListener('pointerup', onPointerUp);
+        };
+    });
     $effect(() => {
         const job = currentDownload;
         if (!job) return;
@@ -81,40 +123,6 @@
 
 {#if isModalOpen}
     <Modal id="downloadModal" bind:open={isModalOpen} size="lg" passiveModal hasScrollingContent
-        on:open={() => {
-            // Carbon's dialog box is `.bx--modal-container` itself; the Modal
-            // `id` only feeds derived label/heading/body ids, so locate it
-            // through the body id.
-            const dialog = document.querySelector<HTMLElement>('.bx--modal-container:has(#bx--modal-body--downloadModal)');
-            if (!dialog) return;
-            dialog.style.width = `${UiState.downloadModal.width}px`;
-            dialog.style.height = `${UiState.downloadModal.height}px`;
-            // Only user-initiated resizes are persisted: layout changes from
-            // switching tabs must not shrink the modal or re-anchor it.
-            let userResizing = false;
-            const onPointerDown = (event: PointerEvent) => {
-                const rect = dialog.getBoundingClientRect();
-                if (event.clientX > rect.right - 12 && event.clientY > rect.bottom - 12) userResizing = true;
-            };
-            const onPointerUp = () => { userResizing = false; };
-            dialog.addEventListener('pointerdown', onPointerDown);
-            window.addEventListener('pointerup', onPointerUp);
-            const observer = new ResizeObserver(entries => {
-                if (!userResizing) return;
-                const rect = entries[0].contentRect;
-                if (rect.width && rect.height) UiState.setDownloadModal({ width: Math.round(rect.width), height: Math.round(rect.height) });
-            });
-            observer.observe(dialog);
-            const cleanup = new MutationObserver(() => {
-                if (!document.body.contains(dialog)) {
-                    observer.disconnect();
-                    dialog.removeEventListener('pointerdown', onPointerDown);
-                    window.removeEventListener('pointerup', onPointerUp);
-                    cleanup.disconnect();
-                }
-            });
-            cleanup.observe(document.body, { childList: true, subtree: true });
-        }}
         ><DownloadManager {queue} />
         <div slot="heading" class="headingrow">
             <span class="headingtitle">Download Tasks</span>
@@ -264,6 +272,8 @@
 
     :global(.bx--modal-container:has(#bx--modal-body--downloadModal)) {
         top: 2rem;
+        width: var(--dm-modal-width, 1100px);
+        height: var(--dm-modal-height, 720px);
         resize: both;
         overflow: hidden;
         min-width: 40rem;
