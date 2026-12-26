@@ -5,7 +5,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 it('replaces only BloatGuard IDs in one update on every initialization', async () => {
     const updateDynamicRules = vi.fn(async (_options: chrome.declarativeNetRequest.UpdateRuleOptions) => {});
-    vi.stubGlobal('chrome', { declarativeNetRequest: { updateDynamicRules } });
+    const getDynamicRules = vi.fn(async () => [42, 1000001, 1000002, 1100001].map(id => ({ id })));
+    vi.stubGlobal('chrome', { declarativeNetRequest: { getDynamicRules, updateDynamicRules } });
 
     for (const pattern of ['*://old.example/*', '*://new.example/*']) {
         await new BloatGuard([pattern, '*://second.example/*']).Initialize();

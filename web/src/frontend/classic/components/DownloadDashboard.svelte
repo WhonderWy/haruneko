@@ -82,7 +82,7 @@
         ['unavailableAfter', '404s before marking unavailable', 1, 100], ['reviewAfter', 'Failures before review', 1, 100]
     ] as const;
     const controlTitles: Record<string, string> = {
-        parallel: 'Caps parallel chapters per site — one busy site cannot starve the rest of the queue.',
+        parallel: 'Limits simultaneous chapter downloads or website scans across all websites. Scans wait for active downloads to finish.',
         kib: 'Caps download throughput — browsing stays responsive while chapters download.',
         reserve: 'Stops downloads before the disk fills — a full drive never corrupts a chapter mid-write.',
         start: 'Batch start hour — downloads only run inside the window you choose.',
@@ -224,8 +224,8 @@
 {#if tab === 'Failures'}
     <div class="vlayout">
         <div class="vtabs" role="tablist" aria-orientation="vertical" aria-label="Failures">
-            <button role="tab" aria-selected={failuresSection === 'all'} disabled={!all} onclick={() => { failuresSection = 'all'; UiState.setSubTab('Failures', 'all'); }}>Last Download ALL</button>
-            <button role="tab" aria-selected={failuresSection === 'failures'} onclick={() => { failuresSection = 'failures'; UiState.setSubTab('Failures', 'failures'); }}>Chapter failures · {filtered.length}</button>
+            <button role="tab" aria-selected={failuresSection === 'all'} disabled={!all} onclick={() => { failuresSection = 'all'; UiState.SetSubTab('Failures', 'all'); }}>Last Download ALL</button>
+            <button role="tab" aria-selected={failuresSection === 'failures'} onclick={() => { failuresSection = 'failures'; UiState.SetSubTab('Failures', 'failures'); }}>Chapter failures · {filtered.length}</button>
         </div>
         <div class="vpanel">
     {#if failuresSection === 'all' && all}
@@ -297,8 +297,8 @@
 {:else if tab === 'Settings & History'}
     <div class="vlayout">
         <div class="vtabs" role="tablist" aria-orientation="vertical" aria-label="Settings and history">
-            <button role="tab" aria-selected={settingsSection === 'schedule'} onclick={() => { settingsSection = 'schedule'; UiState.setSubTab('Settings & History', 'schedule'); }}>Schedule &amp; limits</button>
-            <button role="tab" aria-selected={settingsSection === 'history'} onclick={() => { settingsSection = 'history'; UiState.setSubTab('Settings & History', 'history'); }}>History &amp; backup</button>
+            <button role="tab" aria-selected={settingsSection === 'schedule'} onclick={() => { settingsSection = 'schedule'; UiState.SetSubTab('Settings & History', 'schedule'); }}>Schedule &amp; limits</button>
+            <button role="tab" aria-selected={settingsSection === 'history'} onclick={() => { settingsSection = 'history'; UiState.SetSubTab('Settings & History', 'history'); }}>History &amp; backup</button>
         </div>
         <div class="vpanel">
     {#if settingsSection === 'schedule'}
@@ -353,8 +353,8 @@
     </p>
     <div class="vlayout">
         <div class="vtabs" role="tablist" aria-orientation="vertical" aria-label="Library">
-            <button role="tab" aria-selected={librarySection === 'series'} onclick={() => { librarySection = 'series'; UiState.setSubTab('Library', 'series'); }}>Series &amp; sources</button>
-            <button role="tab" aria-selected={librarySection === 'findings'} onclick={() => { librarySection = 'findings'; UiState.setSubTab('Library', 'findings'); }}>Findings ({snapshot.findings.length})</button>
+            <button role="tab" aria-selected={librarySection === 'series'} onclick={() => { librarySection = 'series'; UiState.SetSubTab('Library', 'series'); }}>Series &amp; sources</button>
+            <button role="tab" aria-selected={librarySection === 'findings'} onclick={() => { librarySection = 'findings'; UiState.SetSubTab('Library', 'findings'); }}>Findings ({snapshot.findings.length})</button>
         </div>
         <div class="vpanel">
     {#if librarySection === 'series'}

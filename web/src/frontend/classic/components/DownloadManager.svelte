@@ -18,9 +18,21 @@
     const tabs = ['Queue', 'Websites', 'Failures', 'Library', 'Indicators', 'Settings & History'] as const;
     type Tab = typeof tabs[number];
     let tab = $state<Tab>((tabs as readonly string[]).includes(UiState.downloadTab) ? UiState.downloadTab as Tab : 'Queue');
-    let queueSection = $state<'downloading' | 'all' | 'completed'>(
-        (['downloading', 'all', 'completed'] as const).includes(UiState.downloadSubTabs['Queue'] as 'downloading' | 'all' | 'completed')
-            ? UiState.downloadSubTabs['Queue'] as 'downloading' | 'all' | 'completed' : 'downloading');
+    const sections = ['downloading', 'all', 'completed'] as const;
+    let queueSection = $state(sections.find(name => name === UiState.downloadSubTabs.Queue) ?? 'downloading');
+    function selectSection(name: typeof sections[number]) {
+        queueSection = name;
+        UiState.SetSubTab('Queue', name);
+        panel.scrollTop = 0;
+    }
+    function navigateSection(event: KeyboardEvent, index: number) {
+        const target = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: sections.length - 1 }[event.key];
+        if (target === undefined) return;
+        event.preventDefault();
+        const name = sections[(target + sections.length) % sections.length];
+        document.getElementById(`queue-${name}`).focus();
+        selectSection(name);
+    }
     // Keep the currently downloading task in view as it changes.
     $effect(() => {
         if (tab !== 'Queue' || queueSection !== 'downloading' || !queue.current) return;
@@ -91,9 +103,9 @@
         positions.set(tab, panel.scrollTop);
         taskerror = undefined;
         tab = next;
-        UiState.setDownloadTab(next);
+        UiState.SetDownloadTab(next);
         await tick();
-        panel.scrollTop = positions.get(next) ?? 0;
+        if (next !== 'Queue' || queueSection !== 'downloading') panel.scrollTop = positions.get(next) ?? 0;
     }
     function navigate(event: KeyboardEvent, index: number) {
         const target = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[event.key];
@@ -130,11 +142,13 @@
         {#if tab === 'Queue'}
             <div class="vlayout">
                 <div class="vtabs" role="tablist" aria-orientation="vertical" aria-label="Queue">
-                    <button role="tab" aria-selected={queueSection === 'downloading'} onclick={() => { queueSection = 'downloading'; UiState.setSubTab('Queue', 'downloading'); }}>Downloading</button>
-                    <button role="tab" aria-selected={queueSection === 'all'} onclick={() => { queueSection = 'all'; UiState.setSubTab('Queue', 'all'); }}>All</button>
-                    <button role="tab" aria-selected={queueSection === 'completed'} onclick={() => { queueSection = 'completed'; UiState.setSubTab('Queue', 'completed'); }}>Completed</button>
+                    {#each sections as name, index}
+                        <button role="tab" type="button" id="queue-{name}" aria-selected={queueSection === name}
+                            tabindex={queueSection === name ? 0 : -1} onkeydown={event => navigateSection(event, index)}
+                            onclick={() => selectSection(name)}>{name[0].toUpperCase() + name.slice(1)}</button>
+                    {/each}
                 </div>
-                <div class="vpanel">
+                <div class="vpanel" role="tabpanel" aria-labelledby="queue-{queueSection}" tabindex="0">
                 {#if queueSection === 'downloading'}
                     {#if report && !report.finished}
                         <div class="scanstatus">
@@ -144,24 +158,28 @@
                     {:else if report?.finished}
                         <p class="scanstatus">{report.error || `${report.cancelled ? 'Stopped · ' : ''}${report.checked}/${report.total} series checked · ${report.skippedSeries} skipped · ${report.failed} errors · ${report.found} candidates · ${report.accepted} queued`}</p>
                     {/if}
-                    {#each queue.groups as group (group.key)}
-                        {#each group.jobs.filter(job => job.Status.Value === Status.Downloading || job.Status.Value === Status.Processing) as job (job)}
-                            <div data-download-key={downloadKey(job.Media)}><DownloadManagerTask {job} bind:taskerror /></div>
-                        {/each}
+                    {#each queue.active as job (job)}
+                        <div data-download-key={downloadKey(job.Media)}>
+                            <b>{job.Media.Parent.Title}</b>
+                            <DownloadManagerTask {job} bind:taskerror />
+                        </div>
+                    {:else}
+                        <p class="empty">Nothing downloading.</p>
                     {/each}
-                    {#if !queue.groups.some(group => group.jobs.some(job => job.Status.Value === Status.Downloading || job.Status.Value === Status.Processing))}<p class="empty">Nothing downloading.</p>{/if}
                 {:else if queueSection === 'completed'}
-                    {#each queue.groups.filter(group => group.jobs.some(job => job.Status.Value === Status.Completed)) as group (group.key)}
+                    {#each queue.completed as group (group.key)}
                         {@const series = group.jobs[0].Media.Parent}
                         <button class="series" aria-expanded={!!expanded[`completed:${group.key}`]} onclick={() => {
                             pages[`completed:${group.key}`] ??= 0;
                             expanded[`completed:${group.key}`] = !expanded[`completed:${group.key}`];
                         }}>
                             <b>{expanded[`completed:${group.key}`] ? '▾' : '▸'} {series.Title} · {series.Parent.Title}</b>
-                            <span>{group.jobs.filter(job => job.Status.Value === Status.Completed).length} completed</span>
+                            <span>{group.counts.completed} completed</span>
                         </button>
                         {#if expanded[`completed:${group.key}`]}
-                            {#each group.jobs.filter(job => job.Status.Value === Status.Completed) as job (job)}
+                            <DownloadPages count={group.counts.completed} bind:page={pages[`completed:${group.key}`]} label={series.Title} />
+                            {@const page = pages[`completed:${group.key}`]}
+                            {#each group.completed.slice(page * 50, (page + 1) * 50) as job (job)}
                                 <DownloadManagerTask {job} bind:taskerror />
                             {/each}
                         {/if}
@@ -223,7 +241,7 @@
     .vtabs { display: flex; flex-direction: column; gap: .25rem; position: sticky; top: 0; }
     .vtabs button { height: 2.25rem; padding: 0 .75rem; text-align: left; color: inherit; background: var(--cds-layer, #333);
         border: 1px solid var(--cds-border-strong, #888); border-left: 3px solid transparent; cursor: pointer; }
-    .vtabs button[aria-selected='true'] { border-left-color: var(--cds-link-primary, #78a9ff); font-weight: 600; background: var(--cds-layer-hover, #555); }
+    .vtabs button[aria-selected='true'] { border-left-color: var(--cds-link-primary, #78a9ff); background: var(--cds-layer-hover, #555); }
     .vtabs button:hover { background: var(--cds-layer-hover, #555); }
     .vpanel { min-width: 0; }
     .scanstatus { display: flex; align-items: center; gap: .75rem; margin-bottom: .5rem; }
@@ -234,7 +252,7 @@
     [role=tab] { flex: 1 0 auto; border: none; border-bottom: 3px solid transparent; padding: .75rem; }
     [role=tab][aria-selected=true] { border-color: var(--cds-link-primary, #78a9ff); font-weight: 600; }
     strong { margin-left: .4rem; border-radius: 1rem; padding: .1rem .4rem; background: var(--cds-support-warning, #f1c21b); color: #161616; }
-    [role=tabpanel] { overflow: auto; flex: 1; padding: .5rem .25rem 1rem; }
+    #downloads-panel { overflow: auto; flex: 1; padding: .5rem .25rem 1rem; }
     #downloadmanager :global(button:not(.bx--btn, .bx--copy-btn)) { cursor: pointer; }
     [role=tab], .series {
         color: inherit; background: var(--cds-layer, #333); min-height: 2rem;

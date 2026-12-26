@@ -290,7 +290,7 @@
 
         const storeableItems = items.map(item => item as StoreableMediaContainer<MediaItem>);
 
-        await window.HakuNeko.DownloadManager.EnqueueWithOptions(storeableItems, { manualOverride });
+        await window.HakuNeko.DownloadManager.EnqueueWithOptions(storeableItems, { manualOverride, prioritize: true });
     }
     /**
      * Enqueues all items that have not been viewed or are not currently being viewed.

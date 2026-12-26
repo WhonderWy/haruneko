@@ -1,55 +1,56 @@
-# Smart rebuilds: a workspace is rebuilt only when a file it depends on is
-# newer than its stamp. Stamps live in .build-stamps/ (outside the build
-# output directories, which vite empties on every build).
-# Usage: make [all|web|electron|nw|check|test|clean|launch-electron|launch-nw]
-#        make FORCE=1 web   # force a rebuild
-#        make -n all        # dry run
-
-SHELL := /bin/sh
+# make [-n] [FORCE=1] [all|web|electron|nw]
+# make [UPDATE=0] electron-dev|electron-prod|nw-dev|nw-prod
+SHELL := /bin/bash
+.DEFAULT_GOAL := all
 STAMPS := .build-stamps
-FORCE ?=
+UPDATE ?= 1
+APPS := web electron nw
+MODES := electron-dev electron-prod nw-dev nw-prod
+.PHONY: all $(APPS) $(MODES) update check test clean launch-electron launch-nw force
 
-SHARED_SOURCES := $(shell find app/src -type f 2>/dev/null)
-WEB_SOURCES := $(shell find web/src web/scripts -type f 2>/dev/null) web/package.json web/vite.config.ts web/tsconfig.json $(SHARED_SOURCES)
-ELECTRON_SOURCES := $(shell find app/electron/src -type f 2>/dev/null) app/electron/package.json app/electron/vite.config.ts app/electron/tsconfig.json $(SHARED_SOURCES) app/tools.mjs
-NW_SOURCES := $(shell find app/nw/src -type f 2>/dev/null) app/nw/package.json app/nw/vite.config.ts app/nw/tsconfig.json $(SHARED_SOURCES) app/tools.mjs
+all: $(APPS)
 
-.PHONY: all check test clean launch-electron launch-nw force
+web_dir := web
+electron_dir := app/electron
+nw_dir := app/nw
+shared := app/src package.json .nvmrc $(wildcard package-lock.json)
+desktop := app/tools.mjs app/res/darwin/app.iconset/icon_32x32.png
+web_inputs := web/index.html web/static web/res web/svelte.config.js
+electron_inputs := $(desktop)
+nw_inputs := $(desktop)
+web_outputs := index.html sw.js */index.js
+electron_outputs := main.js preload.js package.json tray.png node_modules
+nw_outputs := app.js package.json tray.png node_modules
 
-all: web electron nw
-
-web: $(STAMPS)/web.stamp
-$(STAMPS)/web.stamp: $(WEB_SOURCES)
+# Include filenames as well as timestamps, so deleting or renaming an input
+# invalidates its stamp. No temporary files or writes during make -n.
+define workspace
+$(1): $(STAMPS)/$(1).stamp
+$(1)_signature := $$(shell find $(shared) $($(1)_inputs) $(2)/src $(2)/scripts $(2)/package.json $(2)/vite.config.ts $(2)/tsconfig*.json -type f -printf '%p %T@ %s\0' | LC_ALL=C sort -z | cksum | cut -d' ' -f1)
+$(1)_missing := $$(foreach file,$($(1)_outputs),$$(if $$(wildcard $(2)/build/$$(file)),,missing))
+$(STAMPS)/$(1).stamp: $$(if $$(or $$(filter 1,$$(FORCE)),$$(strip $$($(1)_missing)),$$(filter-out $$(file <$(STAMPS)/$(1).stamp),$$($(1)_signature))),force)
 	@mkdir -p $(STAMPS)
-	@if [ -n "$(FORCE)" ]; then echo "=== Forcing web build ==="; fi
-	cd web && npm run build
-	@touch $@
+	@rm -f $$@
+	bash app/workspace.sh npm --workspace $(2) run build
+	@echo $$($(1)_signature) > $$@
+endef
+$(foreach app,$(APPS),$(eval $(call workspace,$(app),$($(app)_dir))))
 
-electron: $(STAMPS)/electron.stamp
-$(STAMPS)/electron.stamp: $(ELECTRON_SOURCES)
-	@mkdir -p $(STAMPS)
-	@if [ -n "$(FORCE)" ]; then echo "=== Forcing electron build ==="; fi
-	cd app/electron && npm run build
-	@touch $@
+update:
+	git fetch --all
+	@git diff --quiet && git diff --cached --quiet || { echo 'Commit or stash tracked changes before rebasing.' >&2; exit 1; }
+	git rebase upstream/master
 
-nw: $(STAMPS)/nw.stamp
-$(STAMPS)/nw.stamp: $(NW_SOURCES)
-	@mkdir -p $(STAMPS)
-	@if [ -n "$(FORCE)" ]; then echo "=== Forcing nw build ==="; fi
-	cd app/nw && npm run build
-	@touch $@
+# Re-read dependency lists after a rebase. Local launches never update Git.
+$(MODES): $(if $(filter 1,$(UPDATE)),update)
+	$(MAKE) web $(firstword $(subst -, ,$@))
+	bash app/workspace.sh launch $(subst -, ,$@)
 
-check:
-	npm run check --workspaces
+launch-electron launch-nw:
+	$(MAKE) UPDATE=0 $(@:launch-%=%-prod)
 
-test:
-	npm run test --workspaces
-
-launch-electron: electron
-	cd app/electron && npm run launch:prod
-
-launch-nw: nw
-	cd app/nw && npm run launch:prod
+check test:
+	bash app/workspace.sh npm run $@ --workspaces
 
 clean:
 	rm -rf $(STAMPS) web/build app/electron/build app/nw/build

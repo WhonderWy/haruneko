@@ -7,6 +7,8 @@ function counts() {
 export class QueueGroup {
     readonly jobs: DownloadTask[] = [];
     readonly counts = $state(counts());
+    readonly completed = $derived.by(() => this.counts.completed
+        ? this.jobs.filter(job => job.Status.Value === Status.Completed) : []);
     constructor(readonly key: string) {}
 }
 
@@ -16,7 +18,9 @@ export class DownloadQueue {
     groups = $state.raw<QueueGroup[]>([]);
     total = $state(0);
     counts = $state.raw(counts());
-    current = $state.raw<DownloadTask>();
+    active = $state.raw<DownloadTask[]>([]);
+    readonly current = $derived(this.active[0]);
+    readonly completed = $derived(this.groups.filter(group => group.counts.completed));
     private readonly running = new Set<DownloadTask>();
     private readonly tracked = new Map<DownloadTask, { status: Status; group: QueueGroup }>();
     private readonly queue = HakuNeko.DownloadManager.Queue;
@@ -54,7 +58,7 @@ export class DownloadQueue {
         this.total = jobs.length;
         this.counts = totals;
         this.groups = [...groups.values()];
-        this.current = this.running.values().next().value;
+        this.active = [...this.running];
     };
 
     private Update = (status: Status, job: DownloadTask) => {
@@ -69,7 +73,7 @@ export class DownloadQueue {
         entry.status = status;
         if (status === Status.Downloading || status === Status.Processing) this.running.add(job);
         else this.running.delete(job);
-        this.current = this.running.values().next().value;
+        this.active = [...this.running];
     };
 
     Destroy() {

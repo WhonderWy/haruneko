@@ -19,7 +19,9 @@ export function classify(error: unknown, saving = false) {
     const text = `${name} ${message ?? error}`;
     if (name === 'AbortError') return 'cancelled';
     if (/quota|disk full|no space|ENOSPC/i.test(text)) return 'disk';
-    if (saving || /DownloadStorageError|NotAllowedError|permission denied|NotFoundError|Settings_Global_MediaDirectory/i.test(text)) return 'storage';
+    if (/DownloadStorageError|NotAllowedError|permission denied|Settings_Global_MediaDirectory/i.test(text)) return 'storage';
+    if (saving) return 'export';
+    if (/NotFoundError/i.test(text)) return 'storage';
     if (globalThis.navigator?.onLine === false || /ERR_INTERNET_DISCONNECTED/i.test(text)) return 'offline';
     if (status === 429 || /too many requests|\b429\b/i.test(text)) return 'rate limit';
     if (status === 402 || /paywall|purchase required|paid chapter/i.test(text)) return 'paid';
@@ -78,6 +80,8 @@ export class DownloadPolicy {
     readonly series: Record<string, SeriesPolicy> = Object.create(null);
     history: HistoryItem[] = [];
     warning = '';
+    // Local safety state must not be imported from another machine's backup.
+    storagePause = '';
     private nextTransfer = 0;
     private readonly operations = new Map<string, number>();
     private writing = Promise.resolve();
@@ -87,9 +91,10 @@ export class DownloadPolicy {
     }
 
     private async Load() {
-        const data = await this.storage.LoadPersistent?.<Pick<DownloadPolicy, 'settings' | 'sites' | 'series' | 'history'>>(Store.Downloads, 'preferences');
+        const data = await this.storage.LoadPersistent?.<Pick<DownloadPolicy, 'settings' | 'sites' | 'series' | 'history' | 'storagePause'>>(Store.Downloads, 'preferences');
         if (!data) return;
         Object.assign(this.settings, data.settings);
+        if (this.settings.paused) this.warning = this.storagePause = data.storagePause ?? '';
         Object.assign(this.sites, data.sites);
         Object.assign(this.series, data.series);
         this.history = data.history;
@@ -98,7 +103,7 @@ export class DownloadPolicy {
     Save() {
         this.Changed.Value++;
         this.writing = this.writing.then(() => this.storage.SavePersistent?.({
-            settings: this.settings, series: this.series, sites: this.sites, history: this.history
+            settings: this.settings, series: this.series, sites: this.sites, history: this.history, storagePause: this.storagePause
         }, Store.Downloads, 'preferences')).catch(error => {
             this.warning = `Unable to save download preferences: ${error}`;
             this.Changed.Value++;

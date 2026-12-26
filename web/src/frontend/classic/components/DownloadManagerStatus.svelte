@@ -60,7 +60,16 @@
             const rect = dialog.getBoundingClientRect();
             if (event.clientX > rect.right - 12 && event.clientY > rect.bottom - 12) userResizing = true;
         };
-        const onPointerUp = () => { userResizing = false; };
+        const saveSize = () => {
+            if (!userResizing || !dialog?.offsetWidth || !dialog.offsetHeight) return;
+            // Carbon sizes the border box. Storing contentRect loses both
+            // borders each time the saved dimensions are reapplied.
+            UiState.SetDownloadModal({ width: dialog.offsetWidth, height: dialog.offsetHeight });
+        };
+        const onPointerUp = () => {
+            saveSize();
+            userResizing = false;
+        };
         void tick().then(() => {
             if (disposed) return;
             // Carbon's dialog box is `.bx--modal-container` itself; the Modal
@@ -72,11 +81,7 @@
             dialog.style.setProperty('--dm-modal-height', `${UiState.downloadModal.height}px`);
             dialog.addEventListener('pointerdown', onPointerDown);
             window.addEventListener('pointerup', onPointerUp);
-            observer = new ResizeObserver(entries => {
-                if (!userResizing) return;
-                const rect = entries[0].contentRect;
-                if (rect.width && rect.height) UiState.setDownloadModal({ width: Math.round(rect.width), height: Math.round(rect.height) });
-            });
+            observer = new ResizeObserver(saveSize);
             observer.observe(dialog);
         });
         return () => {
@@ -135,6 +140,7 @@
                     </div>
                 {/if}
             </div>
+            <div class="actions">
             <DownloadAll inline />
             <button class="dm-btn" title="Pauses or resumes the whole queue at once." onclick={() => manager.Control(paused ? 'resume' : 'pause')}>{paused ? 'Resume all' : 'Pause all'}</button>
             <span class="divider" aria-hidden="true"></span>
@@ -144,7 +150,7 @@
             <button class="dm-btn icon danger" title="Delete all tasks and discard their unfinished pages" aria-label="Delete all tasks" onclick={() => clearTasks()}><TrashCan size={16} /></button>
             <span class="divider" aria-hidden="true"></span>
             <button class="dm-btn" disabled={!!report && !report.finished} title="Refresh chapter lists only — queues nothing" onclick={() => auto.Run('check')}>Check for updates</button>
-            {#if report?.finished}<span class="lastcheck">Last check {new Date(report.finished).toLocaleString()}</span>{/if}
+            </div>
         </div>
     </Modal>
 {/if}
@@ -248,7 +254,9 @@
         background: var(--cds-background-active);
     }
 
-    .headingrow { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+    .headingrow, .actions { display: flex; align-items: center; flex-wrap: nowrap; white-space: nowrap; gap: .5rem; min-width: 0; }
+    .actions { overflow-x: auto; }
+    .actions > * { flex: none; }
     .headingtitle { font-size: inherit; font-weight: inherit; }
     .dm-btn { height: 2.25rem; padding: 0 .75rem; display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
         color: inherit; background: var(--cds-layer, #333); border: 1px solid var(--cds-border-strong, #888); cursor: pointer; }
@@ -268,7 +276,6 @@
     .menu button { display: flex; align-items: center; gap: .5rem; height: 2.25rem; padding: 0 .75rem; color: inherit; background: transparent; border: none; cursor: pointer; text-align: left; }
     .menu button:hover { background: var(--cds-layer-hover, #555); }
     .divider { align-self: stretch; width: 1px; margin: .25rem 0; background: var(--cds-border-strong, #888); }
-    .lastcheck { color: var(--cds-text-secondary); font-size: .8rem; }
 
     :global(.bx--modal-container:has(#bx--modal-body--downloadModal)) {
         top: 2rem;
@@ -282,7 +289,7 @@
         max-height: calc(100vh - 4rem);
         grid-template-rows: auto minmax(0, 1fr) auto;
     }
-    :global(#downloadModal .bx--modal-content) {
+    :global(#bx--modal-body--downloadModal) {
         display: flex;
         flex-direction: column;
         min-height: 0;

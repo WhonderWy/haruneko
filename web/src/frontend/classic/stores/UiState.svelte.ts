@@ -12,13 +12,13 @@ export type UiStateRecord = {
 
 class UiStateStore {
     panelRatio = $state(DEFAULT_PANEL_RATIO);
-    downloadModal = $state<DownloadModalSize>({ ...DEFAULT_DOWNLOAD_MODAL });
+    downloadModal = $state.raw<DownloadModalSize>({ ...DEFAULT_DOWNLOAD_MODAL });
     downloadTab = $state('Queue');
-    downloadSubTabs = $state<Record<string, string>>({});
+    downloadSubTabs = $state.raw<Record<string, string>>({});
     private loaded = false;
     private saveTimer: ReturnType<typeof setTimeout> | undefined;
 
-    async load(): Promise<void> {
+    async Load(): Promise<void> {
         if (this.loaded) return;
         this.loaded = true;
         try {
@@ -33,7 +33,7 @@ class UiStateStore {
         }
     }
 
-    private scheduleSave() {
+    private ScheduleSave() {
         clearTimeout(this.saveTimer);
         this.saveTimer = setTimeout(() => {
             const record: UiStateRecord = {
@@ -46,26 +46,26 @@ class UiStateStore {
         }, 300);
     }
 
-    setPanelRatio(ratio: number) {
+    SetPanelRatio(ratio: number) {
         this.panelRatio = clampPanelRatio(ratio);
-        this.scheduleSave();
+        this.ScheduleSave();
     }
 
-    setDownloadModal(size: DownloadModalSize) {
+    SetDownloadModal(size: DownloadModalSize) {
         this.downloadModal = clampDownloadModal(size);
-        this.scheduleSave();
+        this.ScheduleSave();
     }
 
-    setDownloadTab(tab: string) {
+    SetDownloadTab(tab: string) {
         this.downloadTab = tab;
-        this.scheduleSave();
+        this.ScheduleSave();
     }
 
-    setSubTab(parent: string, sub: string) {
+    SetSubTab(parent: string, sub: string) {
         this.downloadSubTabs = { ...this.downloadSubTabs, [parent]: sub };
-        this.scheduleSave();
+        this.ScheduleSave();
     }
 }
 
 export const UiState = new UiStateStore();
-void UiState.load();
+void UiState.Load();

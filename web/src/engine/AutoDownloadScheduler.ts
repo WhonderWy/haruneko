@@ -47,7 +47,8 @@ type ScanContext = {
     claimed: Set<string>;
     paths: Set<string>;
     testing: Set<string>;
-    scanned: boolean;
+    scan?: Promise<void>;
+    admissions: Map<Bookmark, () => Promise<void>>;
     mode: Mode;
     automatic: boolean;
     check: boolean;
@@ -103,7 +104,11 @@ export class AutoDownloadScheduler {
     // eslint-disable-next-line @typescript-eslint/naming-convention -- Legacy scheduler API.
     public get isRunning() { return this.IsRunning; }
     public get Busy() { return !!this.Report.Value && !this.Report.Value.finished; }
-    public Cancel() { this.cancelled = true; }
+    private turn?: ReturnType<DownloadManager['BeginScan']>;
+    public Cancel() {
+        this.cancelled = true;
+        this.turn?.cancel();
+    }
     public CheckAndDownload() { return this.Run('all'); }
     public readonly checkAndDownload = this.CheckAndDownload;
     public readonly start = this.Start;
@@ -126,15 +131,22 @@ export class AutoDownloadScheduler {
         if (this.Busy) return;
         this.cancelled = false;
         const report: Report = { mode, total: 0, checked: 0, failed: 0, skippedSeries: 0, found: 0, current: '', accepted: 0, skipped: {}, details: [] };
-        this.Report.Value = report;
+        this.turn = this.manager.BeginScan(mode === 'all');
+        report.current = 'Waiting for active downloads to finish';
+        this.Report.Value = { ...report };
         const policy = this.manager.Policy;
         const automatic = mode === 'automatic';
-        const check = mode === 'check' || automatic && !this.settings.OpenScope().Get<Check>(Key.DownloadScheduleEnabled).Value;
         const verify = mode === 'verify';
         const recovered = mode === 'recovered';
         try {
+            const check = mode === 'check' || automatic && !this.settings.OpenScope().Get<Check>(Key.DownloadScheduleEnabled).Value;
+            await this.turn.ready;
+            if (this.cancelled) return report;
+            report.current = 'Preparing scan';
+            this.Report.Value = { ...report };
             if (!check && !automatic) await this.scanner.Directory.EnsureAccess();
-            await Promise.all([this.manager.Ready, this.bookmarks.Ready]);
+            await this.bookmarks.Ready;
+            if (this.cancelled) return report;
             const failures = Map.groupBy(this.manager.Failures, entry => `${entry.failure.site} :: ${entry.failure.series}`);
             const bookmarks = this.bookmarks.Entries.Value.filter(b => !recovered || failures.get(b.StorageKey)?.some(entry => this.manager.Recovered(entry.key)));
             report.total = bookmarks.length;
@@ -151,44 +163,17 @@ export class AutoDownloadScheduler {
             };
             bookmarks.sort((a, b) => priority(a) - priority(b) || (priority(a) < 0
                 ? (policy.series[a.StorageKey]?.checked || 0) - (policy.series[b.StorageKey]?.checked || 0) : 0));
-            const claimed = new Set<string>();
-            const paths = new Set<string>();
-            const testing = new Set<string>();
-            let scanned = false;
-            if (verify) {
-                await this.scanner.Scan();
-                scanned = true;
-            }
-            const ctx: ScanContext = { report, failures, linked, claimed: new Set(), paths: new Set(), testing: new Set(), scanned: false, mode, automatic, check, verify, recovered };
-            if (verify) {
-                await this.scanner.Scan();
-                ctx.scanned = true;
-            }
-            const deferred: Bookmark[] = [];
-            const scanning = new Set<string>();
-            const runOne = async (bookmark: Bookmark) => {
-                if (this.cancelled) return;
-                const site = bookmark.Parent.Identifier;
-                // Never scan a site that is already being scanned: defer it
-                // instead of blocking other sites. Downloads of the same
-                // site are fine — Eligible waits out list refreshes.
-                if (scanning.has(site)) { deferred.push(bookmark); return; }
-                scanning.add(site);
-                try { await this.ProcessBookmark(bookmark, ctx); }
-                finally { scanning.delete(site); }
+            const ctx: ScanContext = {
+                report, failures, linked, claimed: new Set(), paths: new Set(), testing: new Set(),
+                admissions: new Map(), mode, automatic, check, verify, recovered
             };
-            await this.RunPool(bookmarks, Math.max(1, policy.settings.parallel), runOne);
-            for (const bookmark of deferred) {
+            if (verify) await (ctx.scan = this.scanner.Scan());
+            await this.RunPool(bookmarks, Math.max(1, policy.settings.parallel), ctx);
+            // Network completion order must not decide which linked source wins.
+            for (const bookmark of bookmarks) {
                 if (this.cancelled) break;
-                const site = bookmark.Parent.Identifier;
-                if (scanning.has(site)) {
-                    report.details.push({ site, series: bookmark.Title, reason: 'site busy' });
-                    report.skippedSeries++;
-                    continue;
-                }
-                scanning.add(site);
-                try { await this.ProcessBookmark(bookmark, ctx); }
-                finally { scanning.delete(site); }
+                const admit = ctx.admissions.get(bookmark);
+                if (admit) await admit();
             }
         } catch (error) {
             report.error = String(error);
@@ -197,23 +182,17 @@ export class AutoDownloadScheduler {
             report.finished = Date.now();
             report.current = '';
             if (mode === 'all') this.LastAll = report;
+            this.turn = undefined;
+            this.manager.EndScan();
             this.Report.Value = { ...report };
             await policy.Save();
-            // An explicit Download ALL always resumes the queue once the
-            // scan has enqueued its chapters; scheduled runs respect a pause.
-            if (mode === 'all' && policy.settings.paused) {
-                policy.settings.paused = false;
-                void policy.Save();
-                this.manager.Process();
-            }
         }
         return report;
     }
 
-
     private async ProcessBookmark(bookmark: Bookmark, ctx: ScanContext): Promise<void> {
-    const { report, failures, linked, claimed, paths, testing, mode, automatic, check, verify, recovered } = ctx;
-    const policy = this.manager.Policy;
+        const { report, failures, linked, claimed, paths, testing, mode, automatic, check, verify, recovered } = ctx;
+        const policy = this.manager.Policy;
         if (this.cancelled) return;
         const site = bookmark.Parent.Identifier;
         const pref = policy.series[bookmark.StorageKey] ??= {};
@@ -263,10 +242,8 @@ export class AutoDownloadScheduler {
             report.skippedSeries++;
             return;
         }
-        if (!check && !ctx.scanned) {
-            await this.scanner.Scan();
-            ctx.scanned = true;
-        }
+        if (!check) await (ctx.scan ??= this.scanner.Scan());
+        if (this.cancelled) return;
         report.current = bookmark.Title;
         this.Report.Value = { ...report };
         if (!policy.CanStart(site, mediaProbe ? 'media' : 'list')) {
@@ -366,30 +343,36 @@ export class AutoDownloadScheduler {
                 reservations.set(chapter, { path, alias });
                 candidates.push(chapter);
             }
-            if (!this.cancelled && candidates.length) {
-                report.found += candidates.length;
-                const result = await this.manager.EnqueueWithOptions(candidates, {
-                    probeKey: mediaProbe ? candidates.map(downloadKey).find(key => this.manager.ProbeCandidate(key)) : undefined,
-                    recovered, entries, pincer: automatic || mode === 'all',
-                    claim: chapter => {
-                        const { path, alias } = reservations.get(chapter);
-                        if (paths.has(path) || alias && claimed.has(alias)) return false;
-                        paths.add(path);
-                        if (alias) claimed.add(alias);
-                        return true;
-                    },
-                    onSkip: (item, reason) => {
-                        detail(reason, item instanceof Chapter ? item : item.Title);
-                        if (item instanceof Chapter) logSkip(reason, item);
-                    }
-                });
-                report.accepted += result.accepted;
-                for (const [reason, count] of Object.entries(result.skipped)) report.skipped[reason] = (report.skipped[reason] ?? 0) + count;
-            }
-            if (!this.cancelled) {
-                report.checked++;
-                if (!verify && !recovered) pref.checked = Date.now();
-            }
+            if (this.cancelled) return;
+            report.found += candidates.length;
+            if (candidates.length) ctx.admissions.set(bookmark, async () => {
+                try {
+                    const result = await this.manager.EnqueueWithOptions(candidates, {
+                        probeKey: mediaProbe ? candidates.map(downloadKey).find(key => this.manager.ProbeCandidate(key)) : undefined,
+                        recovered, entries, pincer: automatic || mode === 'all',
+                        claim: chapter => {
+                            const { path, alias } = reservations.get(chapter);
+                            if (paths.has(path) || alias && claimed.has(alias)) return false;
+                            paths.add(path);
+                            if (alias) claimed.add(alias);
+                            return true;
+                        },
+                        onSkip: (item, reason) => {
+                            detail(reason, item instanceof Chapter ? item : item.Title);
+                            if (item instanceof Chapter) logSkip(reason, item);
+                        }
+                    });
+                    if (!recovered) pref.checked = Date.now();
+                    report.accepted += result.accepted;
+                    for (const [reason, count] of Object.entries(result.skipped)) report.skipped[reason] = (report.skipped[reason] ?? 0) + count;
+                } catch (error) {
+                    report.checked--;
+                    report.failed++;
+                    detail(`queue error: ${error}`);
+                }
+            });
+            report.checked++;
+            if (!candidates.length && !verify && !recovered) pref.checked = Date.now();
         } catch (error) {
             detail('local error');
             report.failed++;
@@ -398,15 +381,29 @@ export class AutoDownloadScheduler {
 
     }
 
-    private async RunPool<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
-        let index = 0;
+    private async RunPool(items: Bookmark[], limit: number, ctx: ScanContext) {
+        const pending = items.slice();
+        const busy = new Set<string>();
         const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-            while (index < items.length && !this.cancelled) {
-                const item = items[index++];
-                await work(item);
+            while (pending.length && !this.cancelled) {
+                const index = pending.findIndex(item => !busy.has(item.Parent?.Identifier ?? ''));
+                if (index < 0) return;
+                const [item] = pending.splice(index, 1);
+                const site = item.Parent?.Identifier ?? '';
+                busy.add(site);
+                try {
+                    await this.ProcessBookmark(item, ctx);
+                } catch (error) {
+                    ctx.report.failed++;
+                    ctx.report.details.push({ site, series: item.Title, reason: String(error) });
+                } finally {
+                    busy.delete(site);
+                    this.Report.Value = { ...ctx.report };
+                }
             }
         });
-        await Promise.all(workers);
+        const failed = (await Promise.allSettled(workers)).find(worker => worker.status === 'rejected');
+        if (failed) throw failed.reason;
     }
 
     public async RemoveRead() {

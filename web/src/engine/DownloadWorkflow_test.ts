@@ -117,7 +117,8 @@ describe('download policies', () => {
         for (const error of ['Disk full', 'HTTP 404', 'NotAllowedError', 'login required']) policy.Failure('site', 'media', new Error(error));
         policy.Failure('site', 'media', new DOMException('stopped', 'AbortError'));
         expect(policy.Status('site')).toBe('healthy');
-        expect(classify(new Error('unknown output error'), true)).toBe('storage');
+        expect(classify(new Error('unknown output error'), true)).toBe('export');
+        expect(classify(new DOMException('revoked', 'NotAllowedError'), true)).toBe('storage');
     });
 
     it('classifies AWS WAF challenges as access unknown', () => {
@@ -336,9 +337,30 @@ describe('website incidents and parser review', () => {
 });
 
 describe('persistent downloads', () => {
+    it('keeps downloading after a chapter export fails and retains its pages for retry', async () => {
+        const { manager } = await fixture();
+        vi.stubGlobal('createImageBitmap', async () => ({ close() {} }));
+        const items = ['one', 'two'].map(chapter);
+        const fetch = vi.fn(async () => new Blob(['image']));
+        for (const item of items) {
+            vi.spyOn(item, 'Update').mockResolvedValue(undefined);
+            Object.defineProperty(item, 'Entries', { value: { Value: [{ Link: item.Identifier, Fetch: fetch }] } });
+            vi.spyOn(item, 'Store').mockResolvedValue(undefined);
+        }
+        vi.mocked(items[0].Store).mockRejectedValueOnce(new DOMException('changed', 'InvalidStateError'));
+        await manager.Enqueue(...items);
+        await vi.waitFor(() => expect(manager.Queue.Value.map(task => task.Status.Value)).toEqual([Status.Failed, Status.Completed]));
+        expect(manager.Policy.settings.paused).toBe(false);
+        expect(manager.Policy.Status('site')).toBe('healthy');
+        expect(manager.Policy.history.some(entry => entry.result === 'export')).toBe(true);
+        await manager.Control('retry', manager.Queue.Value[0]);
+        await vi.waitFor(() => expect(manager.Queue.Value[0].Status.Value).toBe(Status.Completed));
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
     it('preserves explicit task pauses across website and global resume', async () => {
         const { manager } = await fixture();
-        await manager.Enqueue(chapter('1'));
+        await manager.EnqueueWithOptions([chapter('1')]);
         const task = manager.Queue.Value[0];
         await manager.Control('pause', task);
         await manager.Control('pause', undefined, 'site');
@@ -359,11 +381,18 @@ describe('persistent downloads', () => {
         expect(manager.Queue.Value[0].Status.Value).toBe(Status.Failed);
         expect(manager.HasRecentFailure(manager.Queue.Value[0])).toBe(false);
         expect(manager.Policy.history[0].result).toBe('disk');
+        await manager.Enqueue(chapter('2'));
+        expect(manager.Policy.settings.paused).toBe(true);
+        expect(manager.Queue.Value[0].Status.Value).toBe(Status.Queued);
+        manager.CheckSpace = async () => 2 ** 24;
+        await manager.Control('resume');
+        expect(manager.Policy.storagePause).toBe('');
+        expect(manager.Policy.warning).not.toContain('Downloads paused');
     });
 
     it('restores paused and prioritized tasks without duplicating them', async () => {
         const { manager, db } = await fixture();
-        await manager.Enqueue(chapter('1'), chapter('2'));
+        await manager.EnqueueWithOptions([chapter('1'), chapter('2')]);
         await manager.Control('first', manager.Queue.Value[1]);
         await manager.Control('pause', manager.Queue.Value[0]);
         const restored = (await fixture(db)).manager;
@@ -439,7 +468,7 @@ describe('Download ALL series', () => {
         };
         const bookmarks = { Entries: { Value: [bookmark] } };
         const scanner = {
-            Directory: { EnsureAccess: vi.fn() }, Scan: vi.fn(),
+            Directory: { EnsureAccess: vi.fn() }, Scan: vi.fn(async () => {}),
             Path: (item: Chapter) => [item.Title], Inspect: vi.fn<(_: Chapter) => string>(() => 'missing')
         };
         const settings = { OpenScope: () => ({ Get: () => ({ Value: true }) }) };
@@ -447,6 +476,134 @@ describe('Download ALL series', () => {
             settings as unknown as SettingsManager, { LoadContainerFlags: vi.fn() } as unknown as ItemflagManager);
         return { auto, bookmark, bookmarks, scanner };
     }
+
+    it('finishes every active job, scans, then starts manual, existing and new jobs in order', async () => {
+        const { manager } = await fixture();
+        manager.Policy.settings.parallel = manager.Policy.Site('site').parallel = 2;
+        const first = Promise.withResolvers<void>();
+        const second = Promise.withResolvers<void>();
+        const scan = Promise.withResolvers<void>();
+        const started: string[] = [];
+        vi.spyOn(DownloadTask.prototype, 'Run').mockImplementation(async function(this: DownloadTask) {
+            const id = this.Media.Identifier;
+            started.push(id);
+            if (id === 'a') await first.promise;
+            if (id === 'b') await second.promise;
+            Reflect.set(this.Status, 'Value', Status.Completed);
+        });
+        await manager.EnqueueWithOptions(['a', 'b', 'c'].map(chapter));
+        await manager.Control('resume');
+        const { auto, bookmark, scanner } = scanFixture(manager, [chapter('new')]);
+        bookmark.Update.mockReturnValue(scan.promise);
+        const running = auto.Run('all');
+        expect(auto.Report.Value.current).toContain('Waiting');
+        first.resolve();
+        await vi.waitFor(() => expect(manager.Policy.history).toHaveLength(1));
+        expect(scanner.Scan).not.toHaveBeenCalled();
+        expect(started).toEqual(['a', 'b']);
+        second.resolve();
+        await vi.waitFor(() => expect(bookmark.Update).toHaveBeenCalledOnce());
+        await manager.Enqueue(chapter('x'), chapter('y'));
+        await manager.Enqueue(chapter('y'));
+        expect(started).toEqual(['a', 'b']);
+        scan.resolve();
+        await running;
+        await vi.waitFor(() => expect(started).toEqual(['a', 'b', 'y', 'x', 'c', 'new']));
+    });
+
+    it('resumes for Download ALL at the start and respects a newer pause', async () => {
+        const { manager } = await fixture();
+        const { auto, bookmark } = scanFixture(manager, [chapter('1')]);
+        const scan = Promise.withResolvers<void>();
+        bookmark.Update.mockReturnValue(scan.promise);
+        const running = auto.Run('all');
+        await vi.waitFor(() => expect(bookmark.Update).toHaveBeenCalledOnce());
+        expect(manager.Policy.settings.paused).toBe(false);
+        await manager.Control('pause');
+        scan.resolve();
+        expect(await running).toMatchObject({ accepted: 1 });
+        expect(manager.Policy.settings.paused).toBe(true);
+        expect(manager.Queue.Value[0].Status.Value).toBe(Status.Queued);
+    });
+
+    it('releases a cancelled scan while a job is still finishing', async () => {
+        const { manager } = await fixture();
+        const gate = Promise.withResolvers<void>();
+        const run = vi.spyOn(DownloadTask.prototype, 'Run').mockImplementation(async function(this: DownloadTask) {
+            await gate.promise;
+            Reflect.set(this.Status, 'Value', Status.Completed);
+        });
+        await manager.Enqueue(chapter('running'));
+        const { auto, bookmark } = scanFixture(manager, [chapter('scan')]);
+        const pending = auto.Run('check');
+        auto.Cancel();
+        expect(await pending).toMatchObject({ cancelled: true });
+        expect(bookmark.Update).not.toHaveBeenCalled();
+        await manager.Enqueue(chapter('next'));
+        gate.resolve();
+        await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    });
+
+    it('promotes manual batches without overriding site and task pauses', async () => {
+        const { manager } = await fixture();
+        manager.Policy.Site('site').paused = true;
+        await manager.EnqueueWithOptions(['1', '2', '3'].map(chapter));
+        const held = manager.Queue.Value[0];
+        await manager.Control('pause', held);
+        await manager.Enqueue(chapter('3'), chapter('4'));
+        expect(manager.Policy.settings.paused).toBe(false);
+        expect(manager.Policy.Site('site').paused).toBe(true);
+        expect(manager.Queue.Value.map(task => task.Media.Identifier)).toEqual(['3', '4', '1', '2']);
+        expect(held.Status.Value).toBe(Status.Paused);
+        await manager.Control('pause');
+    });
+
+    it('limits scans across sites, skips busy sites and stops dispatching on cancellation', async () => {
+        const { manager } = await fixture();
+        manager.Policy.settings.parallel = 2;
+        const { auto, bookmarks, bookmark, scanner } = scanFixture(manager, [chapter('a')]);
+        const gate = Promise.withResolvers<void>();
+        bookmark.Update.mockReturnValue(gate.promise);
+        const add = (id: string) => {
+            const update = vi.fn(() => gate.promise);
+            const parent = Object.assign(Object.create(MangaPlugin.prototype), { Identifier: id });
+            bookmarks.Entries.Value.push({ ...bookmark, Parent: parent, StorageKey: id, Update: update });
+            return update;
+        };
+        const same = add('site');
+        const other = add('other');
+        const last = add('last');
+        const running = auto.Run('automatic');
+        await vi.waitFor(() => expect(other).toHaveBeenCalledOnce());
+        expect(bookmark.Update).toHaveBeenCalledOnce();
+        expect(scanner.Scan).toHaveBeenCalledOnce();
+        auto.Cancel();
+        gate.resolve();
+        expect(await running).toMatchObject({ cancelled: true, accepted: 0 });
+        expect(same).not.toHaveBeenCalled();
+        expect(last).not.toHaveBeenCalled();
+        expect(manager.Policy.settings.paused).toBe(true);
+    });
+
+    it('reserves the shared destination for the preferred source even when it finishes last', async () => {
+        const { manager } = await fixture();
+        manager.Policy.settings.parallel = 2;
+        const { auto, bookmark, bookmarks, scanner } = scanFixture(manager, [chapter('preferred')]);
+        const gate = Promise.withResolvers<void>();
+        bookmark.Update.mockReturnValue(gate.promise);
+        const parent = Object.assign(Object.create(MangaPlugin.prototype), { Identifier: 'other' });
+        const alternate = new Manga(null, parent, 'other', 'Other').CreateEntry('alt', 'Alternate');
+        bookmarks.Entries.Value.unshift({ ...bookmark, Parent: parent, StorageKey: 'other', Entries: { Value: [alternate] },
+            Update: vi.fn(), GetUnflaggedContent: async () => [alternate] });
+        manager.Policy.series.other = { primary: bookmark.StorageKey };
+        scanner.Path = () => ['shared'];
+        const running = auto.Run('automatic');
+        await vi.waitFor(() => expect(scanner.Inspect).toHaveBeenCalledOnce());
+        gate.resolve();
+        expect(await running).toMatchObject({ accepted: 1, skipped: { duplicate: 1 } });
+        expect(manager.Queue.Value[0].Media.Identifier).toBe('preferred');
+        expect(manager.Policy.settings.paused).toBe(true);
+    });
 
     it('alternates the ends of a descending list without changing it', () => {
         expect(pincerOrder([])).toEqual([]);
@@ -457,6 +614,7 @@ describe('Download ALL series', () => {
 
     it.each(['automatic', 'all'] as const)('checks locked stretches and queues isolated free chapters in %s', async mode => {
         const { manager } = await fixture();
+        vi.spyOn(manager, 'Process').mockImplementation(() => {});
         const parent = new Manga(null, plugin, 'series', 'Series');
         const free = [1, 2, 3, 47, 64, 98, 99, 100];
         const entries = Array.from({ length: 100 }, (_, i) => {
@@ -481,8 +639,8 @@ describe('Download ALL series', () => {
         expect((await manager.EnqueueWithOptions([entries[1]])).accepted).toBe(0);
         await manager.EnqueueWithOptions(entries);
         await manager.Enqueue(entries[1]);
-        expect(manager.Queue.Value.map(t => t.Media.Identifier)).toEqual(['5', '3', '2', '4']);
-        expect(manager.Queue.Value.at(-1).Manual).toBe(true);
+        expect(manager.Queue.Value.map(t => t.Media.Identifier)).toEqual(['4', '5', '3', '2']);
+        expect(manager.Queue.Value[0].Manual).toBe(true);
     });
 
     it('does not reserve a shared destination for a deferred candidate', async () => {
@@ -603,6 +761,7 @@ describe('Download ALL series', () => {
 
     it('offers one outage probe through cooldown and keeps other chapters deferred', async () => {
         const { manager, scheduler } = await fixture();
+        vi.spyOn(manager, 'Process').mockImplementation(() => {});
         const entries = [chapter('1'), chapter('2')];
         const { auto } = scanFixture(manager, entries);
         manager.Policy.Suspend('site', 'media', 'Series', 'HTTP 503');
@@ -611,10 +770,8 @@ describe('Download ALL series', () => {
         manager.Policy.Site('site').media.until = Date.now() - 1;
         expect(await auto.Run('all')).toMatchObject({ accepted: 1, skipped: { 'not due': 1 } });
         expect(manager.Queue.Value[0].Recovery).toBe(true);
-        // Download ALL resumes the queue, so the probe is attempted rather
-        // than left queued; a failed probe re-suspends the site.
-        await vi.waitFor(() => expect(manager.Queue.Value[0].Status.Value).not.toBe(Status.Queued));
-        expect(['testing', 'suspended']).toContain(manager.Policy.Status('site'));
+        expect(manager.Queue.Value[0].Status.Value).toBe(Status.Queued);
+        expect(manager.Policy.Status('site')).toBe('testing');
     });
 
     it('tries another series after a media test finds only local copies', async () => {
@@ -713,7 +870,7 @@ describe('Download ALL series', () => {
     it('includes viewed chapters, skips stored ones, isolates a broken website and reports actual admissions', async () => {
         const { manager } = await fixture();
         const entries = [chapter('3'), chapter('2'), chapter('1')];
-        await manager.Enqueue(entries[1]);
+        await manager.EnqueueWithOptions([entries[1]]);
         const good = {
             Parent: plugin, Title: 'good', StorageKey: 'good', Entries: { Value: entries },
             Update: vi.fn(), GetUnflaggedContent: vi.fn(async () => [])
@@ -729,10 +886,7 @@ describe('Download ALL series', () => {
         const running = auto.CheckAndDownload();
         expect(await auto.CheckAndDownload()).toBeUndefined();
         const report = await running;
-        // The pre-enqueued chapter may already have run (manual enqueues
-        // resume the queue), so it is reported as held or re-queued rather
-        // than 'in queue'; the stored chapter is always skipped.
-        expect(report).toMatchObject({ checked: 1, failed: 1, accepted: 1, skipped: { stored: 1 } });
+        expect(report).toMatchObject({ checked: 1, failed: 1, accepted: 1, skipped: { stored: 1, 'in queue': 1 } });
         expect(manager.Queue.Value.map(t => t.Media.Identifier)).toEqual(['2', '1']);
         expect(good.Update).toHaveBeenCalledTimes(1);
         expect(manager.Policy.Status('site')).toBe('healthy');

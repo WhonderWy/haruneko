@@ -22,6 +22,7 @@
 <style>
     div { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .5rem; }
     .inline { margin: 0; }
+    .inline button { min-width: 12rem; white-space: nowrap; }
     .compact { margin: 0; font-size: .8rem; }
     button { height: 2.25rem; padding: 0 .75rem; border: none; background: var(--cds-button-primary, #0f62fe); color: white; cursor: pointer; }
     button:disabled { opacity: .6; cursor: progress; }

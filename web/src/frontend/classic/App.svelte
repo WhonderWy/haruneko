@@ -25,7 +25,7 @@
         host.setPointerCapture(event.pointerId);
         const move = (moveEvent: PointerEvent) => {
             const rect = host.parentElement!.getBoundingClientRect();
-            UiState.setPanelRatio((moveEvent.clientX - rect.left) / rect.width);
+            UiState.SetPanelRatio((moveEvent.clientX - rect.left) / rect.width);
         };
         const up = () => {
             host.removeEventListener('pointermove', move);

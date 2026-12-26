@@ -6,6 +6,7 @@ import { MediaContainer, StoreableMediaContainer, MediaItem, MediaScraper } from
 import icon from '../../img/manga.webp';
 import { NotImplementedError } from '../Error';
 import { CreateChapterExportRegistry } from '../exporters/MangaExporterRegistry';
+import { withDestination } from '../exporters/VerifiedOutput';
 import { Observable } from '../Observable';
 import { chapterNumber, seriesKey } from '../DownloadPolicy';
 import { apiRow, type ChapterRow, readChapterRow, rowFromText } from '../ChapterIndicators';
@@ -207,7 +208,7 @@ export class Chapter extends StoreableMediaContainer<Page> {
         const row = rowFromText(this.Title, text, labels);
         this.Row = {
             text: row.text || this.Row?.text || this.Title,
-            labels: [...new Set([...(this.Row?.labels ?? []), ...row.labels])],
+            labels: [...new Set([...this.Row?.labels ?? [], ...row.labels])],
         };
         return this;
     }
@@ -242,32 +243,43 @@ export class Chapter extends StoreableMediaContainer<Page> {
         // TODO: Inject settings manager and global scope identifier?
         const settings = HakuNeko.SettingsManager.OpenScope(Scope);
         const directory = settings.Get<Directory>(Key.MediaDirectory);
-        await directory.EnsureAccess();
-        let output = this.OutputRoot = directory.Value;
+        try { await directory.EnsureAccess(); }
+        catch (error) {
+            throw Object.assign(new Error(`Media directory unavailable: ${error}`, { cause: error }), { name: 'DownloadStorageError' });
+        }
+        const root = this.OutputRoot = directory.Value;
         const scanner = HakuNeko.DownloadDirectoryScanner;
         const parts = scanner?.Path(this);
         const format = settings.Get<Choice>(Key.MangaExportFormat).Value;
         const policy = HakuNeko.DownloadManager?.Policy;
         const title = policy?.Title(this.Parent) || this.Parent?.Title;
-        if(settings.Get<Check>(Key.UseWebsiteSubDirectory).Value && this.Parent?.Parent) {
-            const website = SanitizeFileName(this.Parent?.Parent?.Title);
-            output = await output.getDirectoryHandle(website, { create: true });
+        const folders = [SanitizeFileName(title)];
+        if (settings.Get<Check>(Key.UseWebsiteSubDirectory).Value && this.Parent?.Parent) {
+            folders.unshift(SanitizeFileName(this.Parent.Parent.Title));
         }
-        if(this.Parent) {
-            const manga = SanitizeFileName(title);
-            output = await output.getDirectoryHandle(manga, { create: true });
-        }
-
-        // TODO: Find more appropriate way to inject the storage dependency
-        const registry = CreateChapterExportRegistry(this.Parent?.Parent['storageController']);
-        await scanner?.BeginExport(this);
-        await registry[format].Export(resources, output, this.Title, title, {
-            Number: chapterNumber(this.Title)?.toString(),
-            Volume: /\bvol(?:ume)?\.?\s*(\d+)/i.exec(this.Title)?.[1],
-            Web: this.Parent?.Parent?.URI?.href,
-            LanguageISO: policy?.series[seriesKey(this.Parent)]?.language
+        const path = (parts ?? [...folders, SanitizeFileName(this.Title)]).join('/');
+        await withDestination(path.toLowerCase(), async () => {
+            try {
+                let output = root;
+                for (const folder of folders) output = await output.getDirectoryHandle(folder, { create: true });
+                const registry = CreateChapterExportRegistry(this.Parent?.Parent['storageController']);
+                await scanner?.BeginExport(this);
+                await registry[format].Export(resources, output, this.Title, title, {
+                    Number: chapterNumber(this.Title)?.toString(),
+                    Volume: /\bvol(?:ume)?\.?\s*(\d+)/i.exec(this.Title)?.[1],
+                    Web: this.Parent?.Parent?.URI?.href,
+                    LanguageISO: policy?.series[seriesKey(this.Parent)]?.language
+                });
+                this.OutputPath = await scanner?.Record(this, output, parts, format);
+            } catch (error) {
+                // Check the mount separately before treating a chapter error as global.
+                try { await root.values().next(); }
+                catch (cause) {
+                    throw Object.assign(new Error(`Media directory unavailable: ${cause} (${path}: ${error})`, { cause }), { name: 'DownloadStorageError' });
+                }
+                throw new Error(`${path}: ${error}`, { cause: error });
+            }
         });
-        this.OutputPath = await scanner?.Record(this, output, parts, format);
         this.isStored.Value = true;
     }
 }

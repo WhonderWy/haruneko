@@ -43,6 +43,8 @@ export class DownloadManager {
     public readonly Ready: Promise<void>;
     private readonly queue = new ObservableArray<DownloadTask, DownloadManager>([], this);
     private readonly active = new Set<DownloadTask>();
+    private scan?: PromiseWithResolvers<void>;
+    private pauseVersion = 0;
     private readonly paceUntil = new Map<string, number>();
     private readonly clearing = new Set<string>();
     private readonly pausedByUser = new Set<DownloadTask>();
@@ -227,7 +229,34 @@ export class DownloadManager {
     }
 
     public async Enqueue(...containers: Media[]) {
-        await this.EnqueueWithOptions(containers, { manualOverride: containers.length === 1 });
+        await this.EnqueueWithOptions(containers, { manualOverride: containers.length === 1, prioritize: true });
+    }
+
+    // Reserve the next turn synchronously, before any directory or policy awaits.
+    public BeginScan(resume: boolean) {
+        if (this.scan) throw new Error('Scan already pending');
+        const turn = this.scan = Promise.withResolvers<void>();
+        if (!this.active.size) turn.resolve();
+        const version = this.pauseVersion;
+        return {
+            ready: this.Ready.then(() => {
+                if (resume) this.ResumeRequested(version);
+                return turn.promise;
+            }),
+            cancel: turn.resolve
+        };
+    }
+
+    public EndScan() {
+        this.scan = undefined;
+        this.Process();
+    }
+
+    private ResumeRequested(version: number) {
+        if (version === this.pauseVersion && this.Policy.settings.paused && !this.Policy.storagePause) {
+            this.Policy.settings.paused = false;
+            void this.Policy.Save();
+        }
     }
 
     public Restriction(chapter: Chapter) {
@@ -294,19 +323,17 @@ export class DownloadManager {
     }
 
     public async EnqueueWithOptions(containers: Media[], options: {
-        manualOverride?: boolean; recovered?: boolean; entries?: readonly Chapter[]; probeKey?: string;
+        manualOverride?: boolean; prioritize?: boolean; recovered?: boolean; entries?: readonly Chapter[]; probeKey?: string;
         pincer?: boolean; claim?: (chapter: Chapter) => boolean;
         onSkip?: (media: Media, reason: string) => void;
     } = {}): Promise<QueueResult> {
+        const version = this.pauseVersion;
         await Promise.all([this.Ready, this.scheduler?.Ready]);
         if (options.entries) this.LearnFromEntries(options.entries);
         const manual = options.manualOverride ?? false;
-        // A manual download always resumes the queue; scheduled enqueues
-        // respect a pause set by the user.
-        if (manual && this.Policy.settings.paused) {
-            this.Policy.settings.paused = false;
-            void this.Policy.Save();
-        }
+        const prioritize = manual || options.prioritize;
+        const front = new Set<DownloadTask>();
+        if (prioritize) this.ResumeRequested(version);
         const result: QueueResult = { accepted: 0, skipped: {} };
         const tasks = this.queue.Value.slice();
         const byKey = new Map(tasks.map(task => [downloadKey(task.Media), task]));
@@ -331,6 +358,10 @@ export class DownloadManager {
             else if (!manual && existing?.Status.Value === Status.Completed && !this.scheduler) reason = 'downloaded';
             else if (options.claim && media instanceof Chapter && !options.claim(media)) reason = 'duplicate';
             if (reason) {
+                if (prioritize && reason === 'in queue' && task.Status.Value === Status.Queued && !this.active.has(task)) {
+                    front.add(task);
+                    if (manual) task.Manual = true;
+                }
                 result.skipped[reason] = (result.skipped[reason] ?? 0) + 1;
                 options.onSkip?.(media, reason);
                 continue;
@@ -347,6 +378,7 @@ export class DownloadManager {
                 tasks.push(task);
                 byKey.set(key, task);
             }
+            if (prioritize) front.add(byKey.get(key));
             if (media instanceof Chapter) {
                 const admitted = byKey.get(key);
                 admitted.Recovery = !!recovery;
@@ -356,13 +388,15 @@ export class DownloadManager {
             }
             result.accepted++;
         }
-        if (result.accepted) {
+        if (result.accepted || front.size) {
             for (const [parent, group] of groups) {
                 const entries = options.entries ?? parent.Entries.Value;
                 const assessment = assess(entries, new Set(group.map(t => t.Media.Identifier)), chapter => !!this.Restriction(chapter));
                 for (const task of group) task.Assessment = assessment;
             }
-            if (options.pincer) {
+            if (front.size) {
+                this.queue.Value = [...front, ...tasks.filter(task => !front.has(task))];
+            } else if (options.pincer) {
                 const admitted = new Set([...groups.values()].flat());
                 this.queue.Value = tasks.filter(task => !admitted.has(task)).concat(...[...groups.values()].map(pincerOrder));
             } else this.queue.Value = tasks;
@@ -377,8 +411,8 @@ export class DownloadManager {
                     }
                 }
             }
-            this.Process();
         }
+        if (prioritize || result.accepted) this.Process();
         return result;
     }
 
@@ -408,6 +442,11 @@ export class DownloadManager {
         if (!task && (action === 'pause' || action === 'resume')) {
             const prefs = site ? this.Policy.Site(site) : this.Policy.settings;
             prefs.paused = action === 'pause';
+            if (!site && action === 'pause') this.pauseVersion++;
+            if (!site && action === 'resume') {
+                this.Policy.storagePause = '';
+                if (this.Policy.warning.startsWith('Downloads paused:')) this.Policy.warning = '';
+            }
             if (prefs.paused) for (const target of targets) {
                 if (this.active.has(target)) target.Pause();
             }
@@ -454,8 +493,7 @@ export class DownloadManager {
     }
 
     public Process() {
-        if (this.Policy.settings.paused) return;
-        while (this.active.size < this.Policy.settings.parallel) {
+        while (!this.scan && !this.Policy.settings.paused && this.active.size < this.Policy.settings.parallel) {
             const task = this.queue.Value.find(item => this.Eligible(item));
             if (!task || this.proxy && this.proxy.Status.Value.state !== 'ready' || globalThis.navigator?.onLine === false) {
                 if (!this.waiting && this.queue.Value.some(item => item.Status.Value === Status.Queued)) {
@@ -474,6 +512,7 @@ export class DownloadManager {
                 operation.finish();
                 if (task.Recovery) this.paceUntil.set(id, Date.now() + 1000);
                 this.active.delete(task);
+                if (!this.active.size) this.scan?.resolve();
                 this.Process();
             });
         }
@@ -488,8 +527,7 @@ export class DownloadManager {
                     this.FreeBytes = await this.CheckSpace();
                     if (!Number.isFinite(this.FreeBytes)) throw new Error('Free space unavailable');
                 } catch (error) {
-                    task.Saving = true;
-                    throw error;
+                    throw Object.assign(new Error(`Free space check failed: ${error}`, { cause: error }), { name: 'DownloadStorageError' });
                 }
                 if (this.FreeBytes < this.Policy.settings.reserve * 1048576) throw new Error('Disk full: minimum free space reached');
             }
@@ -523,7 +561,11 @@ export class DownloadManager {
                 const result = classify(error, task.Saving);
                 if (result === 'disk' || result === 'storage') {
                     this.Policy.settings.paused = true;
-                    this.Policy.warning = `Downloads paused: ${error.message}`;
+                    this.Policy.storagePause = this.Policy.warning = `Downloads paused: ${error.message}`;
+                } else if (result === 'export') {
+                    // Retain the page manifest for retry. A local export failure
+                    // says nothing about the health of the source website.
+                    if (!this.Policy.storagePause) this.Policy.warning = `${site} · ${info.series} · ${info.chapter}: ${error.message}`;
                 } else if (result === 'offline' || result === 'cancelled') {
                     task.Resume();
                     if (result === 'cancelled' || globalThis.navigator?.onLine !== false) {
