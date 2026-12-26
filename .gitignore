@@ -11,3 +11,4 @@ package-lock.json
 junit.xml
 **/screenshots/*.png
 web/vite.config.ts.timestamp*
+.build-stamps/

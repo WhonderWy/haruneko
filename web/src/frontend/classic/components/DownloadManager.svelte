@@ -2,6 +2,7 @@
     import { onMount, tick } from 'svelte';
     import { CopyButton } from 'carbon-components-svelte';
     import { Status, type DownloadTask } from '../../../engine/DownloadTask';
+    import { downloadKey } from '../../../engine/DownloadManager';
     import type { DownloadQueue } from '../stores/DownloadQueue.svelte';
     import { UiState } from '../stores/UiState.svelte';
     import DownloadDashboard from './DownloadDashboard.svelte';
@@ -17,6 +18,15 @@
     const tabs = ['Queue', 'Websites', 'Failures', 'Library', 'Indicators', 'Settings & History'] as const;
     type Tab = typeof tabs[number];
     let tab = $state<Tab>((tabs as readonly string[]).includes(UiState.downloadTab) ? UiState.downloadTab as Tab : 'Queue');
+    let queueSection = $state<'downloading' | 'all' | 'completed'>(
+        (['downloading', 'all', 'completed'] as const).includes(UiState.downloadSubTabs['Queue'] as 'downloading' | 'all' | 'completed')
+            ? UiState.downloadSubTabs['Queue'] as 'downloading' | 'all' | 'completed' : 'downloading');
+    // Keep the currently downloading task in view as it changes.
+    $effect(() => {
+        if (tab !== 'Queue' || queueSection !== 'downloading' || !queue.current) return;
+        panel.querySelector(`[data-download-key="${CSS.escape(downloadKey(queue.current.Media))}"]`)
+            ?.scrollIntoView({ block: 'nearest' });
+    });
     let panel: HTMLDivElement;
     const positions = new Map<Tab, number>();
     let taskerror = $state<DownloadTask>();
@@ -118,32 +128,76 @@
     </div>
     <div role="tabpanel" tabindex="0" id="downloads-panel" aria-labelledby="downloads-tab-{tabs.indexOf(tab)}" bind:this={panel}>
         {#if tab === 'Queue'}
-            <DownloadPages count={queue.groups.length} bind:page={seriesPage} label="Series" />
-            {#each queue.groups.slice(seriesPage * 50, (seriesPage + 1) * 50) as group (group.key)}
-                {@const { key, jobs, counts: stats } = group}
-                {@const series = jobs[0].Media.Parent}
-                {@const active = stats.downloading + stats.processing}
-                <button class="series" aria-expanded={!!expanded[key]} onclick={() => {
-                    pages[key] ??= 0;
-                    expanded[key] = !expanded[key];
-                }}>
-                    <b>{expanded[key] ? '▾' : '▸'} {series.Title} · {series.Parent.Title}</b>
-                    <span>{stats.completed}/{jobs.length} completed · {active} active · {stats.paused} paused · {stats.failed} failed</span>
-                    <span class="bar">
-                        <span style:width="{100 * stats.completed / jobs.length}%"></span>
-                        <span style:width="{100 * active / jobs.length}%"></span>
-                        <span style:width="{100 * stats.failed / jobs.length}%"></span>
-                    </span>
-                </button>
-                {#if expanded[key]}
-                    <DownloadPages count={jobs.length} bind:page={pages[key]} label={series.Title} />
-                    {#each jobs.slice(pages[key] * 50, (pages[key] + 1) * 50) as job (job)}
-                        <DownloadManagerTask {job} bind:taskerror />
+            <div class="vlayout">
+                <div class="vtabs" role="tablist" aria-orientation="vertical" aria-label="Queue">
+                    <button role="tab" aria-selected={queueSection === 'downloading'} onclick={() => { queueSection = 'downloading'; UiState.setSubTab('Queue', 'downloading'); }}>Downloading</button>
+                    <button role="tab" aria-selected={queueSection === 'all'} onclick={() => { queueSection = 'all'; UiState.setSubTab('Queue', 'all'); }}>All</button>
+                    <button role="tab" aria-selected={queueSection === 'completed'} onclick={() => { queueSection = 'completed'; UiState.setSubTab('Queue', 'completed'); }}>Completed</button>
+                </div>
+                <div class="vpanel">
+                {#if queueSection === 'downloading'}
+                    {#if report && !report.finished}
+                        <div class="scanstatus">
+                            <progress aria-label="Series checked" max={report.total || 1} value={report.checked + report.failed + report.skippedSeries}></progress>
+                            <span>{report.current}</span>
+                        </div>
+                    {:else if report?.finished}
+                        <p class="scanstatus">{report.error || `${report.cancelled ? 'Stopped · ' : ''}${report.checked}/${report.total} series checked · ${report.skippedSeries} skipped · ${report.failed} errors · ${report.found} candidates · ${report.accepted} queued`}</p>
+                    {/if}
+                    {#each queue.groups as group (group.key)}
+                        {#each group.jobs.filter(job => job.Status.Value === Status.Downloading || job.Status.Value === Status.Processing) as job (job)}
+                            <div data-download-key={downloadKey(job.Media)}><DownloadManagerTask {job} bind:taskerror /></div>
+                        {/each}
+                    {/each}
+                    {#if !queue.groups.some(group => group.jobs.some(job => job.Status.Value === Status.Downloading || job.Status.Value === Status.Processing))}<p class="empty">Nothing downloading.</p>{/if}
+                {:else if queueSection === 'completed'}
+                    {#each queue.groups.filter(group => group.jobs.some(job => job.Status.Value === Status.Completed)) as group (group.key)}
+                        {@const series = group.jobs[0].Media.Parent}
+                        <button class="series" aria-expanded={!!expanded[`completed:${group.key}`]} onclick={() => {
+                            pages[`completed:${group.key}`] ??= 0;
+                            expanded[`completed:${group.key}`] = !expanded[`completed:${group.key}`];
+                        }}>
+                            <b>{expanded[`completed:${group.key}`] ? '▾' : '▸'} {series.Title} · {series.Parent.Title}</b>
+                            <span>{group.jobs.filter(job => job.Status.Value === Status.Completed).length} completed</span>
+                        </button>
+                        {#if expanded[`completed:${group.key}`]}
+                            {#each group.jobs.filter(job => job.Status.Value === Status.Completed) as job (job)}
+                                <DownloadManagerTask {job} bind:taskerror />
+                            {/each}
+                        {/if}
+                    {:else}
+                        <p class="empty">No completed tasks.</p>
+                    {/each}
+                {:else}
+                    <DownloadPages count={queue.groups.length} bind:page={seriesPage} label="Series" />
+                    {#each queue.groups.slice(seriesPage * 50, (seriesPage + 1) * 50) as group (group.key)}
+                        {@const { key, jobs, counts: stats } = group}
+                        {@const series = jobs[0].Media.Parent}
+                        {@const active = stats.downloading + stats.processing}
+                        <button class="series" aria-expanded={!!expanded[key]} onclick={() => {
+                            pages[key] ??= 0;
+                            expanded[key] = !expanded[key];
+                        }}>
+                            <b>{expanded[key] ? '▾' : '▸'} {series.Title} · {series.Parent.Title}</b>
+                            <span>{stats.completed}/{jobs.length} completed · {active} active · {stats.paused} paused · {stats.failed} failed</span>
+                            <span class="bar">
+                                <span style:width="{100 * stats.completed / jobs.length}%"></span>
+                                <span style:width="{100 * active / jobs.length}%"></span>
+                                <span style:width="{100 * stats.failed / jobs.length}%"></span>
+                            </span>
+                        </button>
+                        {#if expanded[key]}
+                            <DownloadPages count={jobs.length} bind:page={pages[key]} label={series.Title} />
+                            {#each jobs.slice(pages[key] * 50, (pages[key] + 1) * 50) as job (job)}
+                                <DownloadManagerTask {job} bind:taskerror />
+                            {/each}
+                        {/if}
+                    {:else}
+                        <p class="empty">No tasks in queue.</p>
                     {/each}
                 {/if}
-            {:else}
-                <p class="empty">No tasks in queue.</p>
-            {/each}
+                </div>
+            </div>
         {/if}
         <DownloadWebsites active={tab === 'Websites'} {now} {revision} />
         <DownloadDashboard {tab} {failures} {revision} {report} {counts} onTab={select} />
@@ -165,6 +219,15 @@
 <style>
     #downloadmanager { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; font-size: .875rem; }
     header { flex-shrink: 0; padding-bottom: .25rem; }
+    .vlayout { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 1rem; align-items: start; }
+    .vtabs { display: flex; flex-direction: column; gap: .25rem; position: sticky; top: 0; }
+    .vtabs button { height: 2.25rem; padding: 0 .75rem; text-align: left; color: inherit; background: var(--cds-layer, #333);
+        border: 1px solid var(--cds-border-strong, #888); border-left: 3px solid transparent; cursor: pointer; }
+    .vtabs button[aria-selected='true'] { border-left-color: var(--cds-link-primary, #78a9ff); font-weight: 600; background: var(--cds-layer-hover, #555); }
+    .vtabs button:hover { background: var(--cds-layer-hover, #555); }
+    .vpanel { min-width: 0; }
+    .scanstatus { display: flex; align-items: center; gap: .75rem; margin-bottom: .5rem; }
+    .scanstatus progress { flex: 1; min-width: 8rem; }
     .statusline { display: flex; align-items: center; gap: .75rem; }
     .statusline progress { flex: 1; min-width: 8rem; }
     [role=tablist] { display: flex; flex: none; overflow-x: auto; border-bottom: 1px solid var(--cds-border-subtle); }

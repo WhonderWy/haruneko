@@ -301,6 +301,12 @@ export class DownloadManager {
         await Promise.all([this.Ready, this.scheduler?.Ready]);
         if (options.entries) this.LearnFromEntries(options.entries);
         const manual = options.manualOverride ?? false;
+        // A manual download always resumes the queue; scheduled enqueues
+        // respect a pause set by the user.
+        if (manual && this.Policy.settings.paused) {
+            this.Policy.settings.paused = false;
+            void this.Policy.Save();
+        }
         const result: QueueResult = { accepted: 0, skipped: {} };
         const tasks = this.queue.Value.slice();
         const byKey = new Map(tasks.map(task => [downloadKey(task.Media), task]));

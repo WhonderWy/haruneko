@@ -10,31 +10,21 @@
 </script>
 
 <div class:compact class:inline>
-    <button disabled={busy} onclick={() => scheduler.CheckAndDownload()}
-        title="Downloads missing chapters from all bookmarked series in one go, including viewed chapters.">Download ALL series</button>
     {#if busy}
-        <button class="stop" onclick={() => scheduler.Cancel()}>Stop scan</button>
-        {#if !compact}
-            <progress aria-label="Series checked" max={report.total || 1} value={report.checked + report.failed + report.skippedSeries}></progress>
-            {report.current}
-        {/if}
+        <button class="stop" onclick={() => scheduler.Cancel()}
+            title="Stops the current scan. Downloads already queued keep running.">Stop scan</button>
+    {:else}
+        <button disabled={busy} onclick={() => scheduler.CheckAndDownload()}
+            title="Downloads missing chapters from all bookmarked series in one go, including viewed chapters.">Download ALL series</button>
     {/if}
-    <span role="status">
-        {#if report?.finished && (!compact || report.error)}
-            {report.error || `${report.cancelled ? 'Stopped · ' : ''}${report.checked}/${report.total} series checked · ${report.skippedSeries} skipped · ${report.failed} errors · ${report.found} candidates · ${report.accepted} queued`}
-            {#if !compact}
-                {#each Object.entries(report.skipped) as [reason, count]} · {count} {reason}{/each}
-            {/if}
-        {/if}
-    </span>
 </div>
 
 <style>
     div { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .5rem; }
     .inline { margin: 0; }
     .compact { margin: 0; font-size: .8rem; }
-    button { border: none; background: var(--cds-button-primary, #0f62fe); color: white; padding: .55rem .8rem; cursor: pointer; }
+    button { height: 2.25rem; padding: 0 .75rem; border: none; background: var(--cds-button-primary, #0f62fe); color: white; cursor: pointer; }
     button:disabled { opacity: .6; cursor: progress; }
-    .compact button { padding: .3rem .5rem; }
+    .compact button { padding: 0 .5rem; }
     .stop { background: #a2191f; }
 </style>

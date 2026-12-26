@@ -1,4 +1,5 @@
 import { downloadKey, type DownloadManager, type QueueResult } from './DownloadManager';
+import type { DownloadScheduleEntry } from './DownloadScheduler';
 import { isRestricted, reviewFailure } from './DownloadRecovery';
 import { chapterDisplay, chapterPageUrl, pageUrl } from './ChapterIndicators';
 import type { DownloadDirectoryScanner } from './DownloadDirectoryScanner';
@@ -38,6 +39,21 @@ export function deferList(pref: SeriesPolicy) {
     pref.listFailures = (pref.listFailures || 0) + 1;
     pref.retryListAt = Date.now() + hours[Math.min(pref.listFailures, hours.length) - 1] * 3600000;
 }
+
+type ScanContext = {
+    report: Report;
+    failures: Map<string, DownloadScheduleEntry[]>;
+    linked: Set<string>;
+    claimed: Set<string>;
+    paths: Set<string>;
+    testing: Set<string>;
+    scanned: boolean;
+    mode: Mode;
+    automatic: boolean;
+    check: boolean;
+    verify: boolean;
+    recovered: boolean;
+};
 
 export class AutoDownloadScheduler {
     private timer?: number;
@@ -143,188 +159,36 @@ export class AutoDownloadScheduler {
                 await this.scanner.Scan();
                 scanned = true;
             }
-            for (const bookmark of bookmarks) {
+            const ctx: ScanContext = { report, failures, linked, claimed: new Set(), paths: new Set(), testing: new Set(), scanned: false, mode, automatic, check, verify, recovered };
+            if (verify) {
+                await this.scanner.Scan();
+                ctx.scanned = true;
+            }
+            const deferred: Bookmark[] = [];
+            const scanning = new Set<string>();
+            const runOne = async (bookmark: Bookmark) => {
+                if (this.cancelled) return;
+                const site = bookmark.Parent.Identifier;
+                // Never scan a site that is already being scanned: defer it
+                // instead of blocking other sites. Downloads of the same
+                // site are fine — Eligible waits out list refreshes.
+                if (scanning.has(site)) { deferred.push(bookmark); return; }
+                scanning.add(site);
+                try { await this.ProcessBookmark(bookmark, ctx); }
+                finally { scanning.delete(site); }
+            };
+            await this.RunPool(bookmarks, Math.max(1, policy.settings.parallel), runOne);
+            for (const bookmark of deferred) {
                 if (this.cancelled) break;
                 const site = bookmark.Parent.Identifier;
-                const pref = policy.series[bookmark.StorageKey] ??= {};
-                const records = failures.get(bookmark.StorageKey) ?? [];
-                const revision = bookmark.Parent instanceof MangaPlugin ? bookmark.Parent.ParserRevision : undefined;
-                const changed = revision && records.some(({ failure }) => revision !== (failure.reviewed ?? failure.revision));
-                const probe = policy.Status(site) === 'testing';
-                const mediaProbe = probe && !policy.sites[site].list?.until;
-                const loggedSkips = new Set<string>();
-                const logSkip = (reason: string, chapter: Chapter) => {
-                    if (!['paid', 'login required', 'region restricted', 'unreleased', 'removed', 'restricted'].includes(reason)) return;
-                    const key = `${downloadKey(chapter)}::${reason}`;
-                    if (loggedSkips.has(key)) return;
-                    loggedSkips.add(key);
-                    const inferred = this.manager.Inferred(chapter);
-                    const display = chapterDisplay(chapter, policy.sites[site]?.indicators);
-                    void policy.Log({ site, series: bookmark.Title, chapter: chapter.Title, result: `skipped: ${reason}`,
-                        detail: inferred ? `Inferred from ${inferred.source} · ${display.text}` : display.match ? `${display.match.label} · ${display.text}` : display.text,
-                        url: chapterPageUrl(chapter) });
-                };
-                const detail = (reason: string, chapter?: Chapter | string) => {
-                    const row = { site, series: bookmark.Title, reason };
-                    if (chapter instanceof Chapter) {
-                        const display = chapterDisplay(chapter, policy.sites[site]?.indicators);
-                        const inferred = this.manager.Inferred(chapter);
-                        report.details.push({ ...row, chapter: chapter.Title,
-                            text: display.text !== chapter.Title ? display.text : undefined,
-                            indicator: display.match?.label ?? (isRestricted(chapter.Access) ? display.badge : undefined),
-                            url: chapterPageUrl(chapter), inferred: inferred ? `same row as ${inferred.source}` : undefined });
-                    } else report.details.push({ ...row, chapter });
-                };
-                const skip = (reason: string, chapter: Chapter | string) => {
-                    detail(reason, chapter);
-                    report.skipped[reason] = (report.skipped[reason] || 0) + 1;
-                    if (chapter instanceof Chapter) logSkip(reason, chapter);
-                };
-                const reason = bookmark.IsOrphaned ? 'website missing'
-                    : policy.Blocked(site) ? policy.Status(site)
-                        : pref.cadence === 'suspended' ? 'series suspended'
-                            : automatic && pref.cadence === 'completed' ? 'completed'
-                                : automatic && pref.retryListAt > Date.now() ? 'chapter list cooldown'
-                                    : automatic && !changed && (!probe || mediaProbe && pref.checked >= policy.sites[site].media.until)
-                                        && !due(pref, this.settings.OpenScope().Get<Numeric>(Key.DownloadScheduleInterval).Value) ? 'not due'
-                                        : probe && (testing.has(site) || mediaProbe && (check || verify)) ? 'awaiting recovery test' : '';
-                if (reason) {
-                    detail(reason);
+                if (scanning.has(site)) {
+                    report.details.push({ site, series: bookmark.Title, reason: 'site busy' });
                     report.skippedSeries++;
                     continue;
                 }
-                if (!check && !scanned) {
-                    await this.scanner.Scan();
-                    scanned = true;
-                }
-                report.current = bookmark.Title;
-                this.Report.Value = { ...report };
-                if (!policy.CanStart(site, mediaProbe ? 'media' : 'list')) {
-                    detail('awaiting website recovery');
-                    report.skippedSeries++;
-                    continue;
-                }
-                if (probe) testing.add(site);
-                const operation = policy.Begin(site);
-                try {
-                    await bookmark.Update();
-                } catch (error) {
-                    const category = classify(error);
-                    if (!['offline', 'cancelled', 'disk', 'storage', 'rate limit'].includes(category)) deferList(pref);
-                    policy.Failure(site, 'list', error, bookmark.StorageKey);
-                    detail(`chapter list: ${category}`);
-                    report.failed++;
-                    let listUrl: string | undefined;
-                    try { if (bookmark.Parent instanceof MangaPlugin) listUrl = pageUrl(bookmark.Parent.URI, bookmark.Identifier); } catch { /* no usable base URL */ }
-                    await policy.Log({ site, series: bookmark.Title, chapter: '', result: classify(error), detail: String(error), url: listUrl });
-                    continue;
-                } finally { operation.finish(); }
-                if (this.cancelled) break;
-                policy.Success(site, 'list', probe && !mediaProbe);
-                delete pref.listFailures;
-                delete pref.retryListAt;
-                try {
-                    await this.flags.LoadContainerFlags(bookmark);
-                    const entries = bookmark.Entries.Value.filter((item): item is Chapter => item instanceof Chapter);
-                    await this.manager.RefreshChapters(entries);
-                    this.manager.LearnFromEntries(entries);
-                    const byId = new Map(entries.map(chapter => [chapter.Identifier, chapter]));
-                    for (const { key, failure } of records) {
-                        const chapter = byId.get(failure.id);
-                        const explicit = chapter?.Parent.ChapterAccess.get(failure.id) ?? bookmark.ChapterAccess?.get(failure.id);
-                        const access = explicit ?? chapter?.Access ?? 'unknown';
-                        // Text filters are reversible. Keep their evidence separate
-                        // from parser holds, retry dates and attempt counters.
-                        const updated = chapter && (failure.explicit !== (explicit !== undefined)
-                            || JSON.stringify(failure.row) !== JSON.stringify(chapter.Row));
-                        if (updated) {
-                            failure.row = chapter.Row;
-                            failure.explicit = explicit !== undefined;
-                        }
-                        if (reviewFailure(failure, revision, access, explicit !== undefined) || updated) {
-                            await this.manager.SaveReview(key);
-                        }
-                    }
-                    for (const [id, access] of bookmark.ChapterAccess ?? []) {
-                        if (!byId.has(id) && isRestricted(access)) skip(access, records.find(r => r.failure.id === id)?.failure.chapter ?? id);
-                    }
-                    const latest = entries[0]?.Identifier;
-                    if (latest !== pref.latest) {
-                        if (pref.changed) pref.monthly = Date.now() - pref.changed >= 20 * Day;
-                        pref.latest = latest;
-                        pref.changed = Date.now();
-                    }
-                    const unseen = new Set(automatic || check ? await bookmark.GetUnflaggedContent() : []);
-                    if (!entries.length && !bookmark.ChapterAccess?.size) detail('empty chapter list');
-                    if (check) {
-                        for (const chapter of entries) {
-                            const restriction = this.manager.Restriction(chapter);
-                            if (restriction) skip(restriction, chapter);
-                            else if (unseen.has(chapter)) report.found++;
-                        }
-                        report.checked++;
-                        pref.checked = Date.now();
-                        continue;
-                    }
-                    if (verify) this.scanner.Gaps(entries);
-                    const candidates: Chapter[] = [];
-                    const reservations = new Map<Chapter, { path: string; alias: string }>();
-                    for (const chapter of entries) {
-                        if (this.cancelled) break;
-                        const key = downloadKey(chapter);
-                        if (recovered && (!this.manager.Recovered(key) || chapter.Access !== 'viewable')) continue;
-                        const restriction = this.manager.Restriction(chapter);
-                        if (restriction && !verify) {
-                            skip(restriction, chapter);
-                            continue;
-                        }
-                        const number = chapterNumber(chapter.Title);
-                        const group = pref.primary || bookmark.StorageKey;
-                        const alias = linked.has(group) && number !== undefined ? `${group}::${number + (pref.offset || 0)}` : '';
-                        const path = this.scanner.Path(chapter).join('/');
-                        const state = await this.scanner.Inspect(chapter, verify, !restriction);
-                        if (state === 'stored' || state === 'moved' || state === 'removed') {
-                            if (alias) claimed.add(alias);
-                            skip(state === 'removed' ? 'removed by retention' : state, chapter);
-                            continue;
-                        }
-                        if (verify) continue;
-                        if (automatic && !unseen.has(chapter)) {
-                            skip('viewed or reading', chapter);
-                            continue;
-                        }
-                        reservations.set(chapter, { path, alias });
-                        candidates.push(chapter);
-                    }
-                    if (!this.cancelled && candidates.length) {
-                        report.found += candidates.length;
-                        const result = await this.manager.EnqueueWithOptions(candidates, {
-                            probeKey: mediaProbe ? candidates.map(downloadKey).find(key => this.manager.ProbeCandidate(key)) : undefined,
-                            recovered, entries, pincer: automatic || mode === 'all',
-                            claim: chapter => {
-                                const { path, alias } = reservations.get(chapter);
-                                if (paths.has(path) || alias && claimed.has(alias)) return false;
-                                paths.add(path);
-                                if (alias) claimed.add(alias);
-                                return true;
-                            },
-                            onSkip: (item, reason) => {
-                                detail(reason, item instanceof Chapter ? item : item.Title);
-                                if (item instanceof Chapter) logSkip(reason, item);
-                            }
-                        });
-                        report.accepted += result.accepted;
-                        for (const [reason, count] of Object.entries(result.skipped)) report.skipped[reason] = (report.skipped[reason] ?? 0) + count;
-                    }
-                    if (!this.cancelled) {
-                        report.checked++;
-                        if (!verify && !recovered) pref.checked = Date.now();
-                    }
-                } catch (error) {
-                    detail('local error');
-                    report.failed++;
-                    await policy.Log({ site, series: bookmark.Title, chapter: '', result: 'local error', detail: String(error) });
-                }
+                scanning.add(site);
+                try { await this.ProcessBookmark(bookmark, ctx); }
+                finally { scanning.delete(site); }
             }
         } catch (error) {
             report.error = String(error);
@@ -335,8 +199,214 @@ export class AutoDownloadScheduler {
             if (mode === 'all') this.LastAll = report;
             this.Report.Value = { ...report };
             await policy.Save();
+            // An explicit Download ALL always resumes the queue once the
+            // scan has enqueued its chapters; scheduled runs respect a pause.
+            if (mode === 'all' && policy.settings.paused) {
+                policy.settings.paused = false;
+                void policy.Save();
+                this.manager.Process();
+            }
         }
         return report;
+    }
+
+
+    private async ProcessBookmark(bookmark: Bookmark, ctx: ScanContext): Promise<void> {
+    const { report, failures, linked, claimed, paths, testing, mode, automatic, check, verify, recovered } = ctx;
+    const policy = this.manager.Policy;
+        if (this.cancelled) return;
+        const site = bookmark.Parent.Identifier;
+        const pref = policy.series[bookmark.StorageKey] ??= {};
+        const records = failures.get(bookmark.StorageKey) ?? [];
+        const revision = bookmark.Parent instanceof MangaPlugin ? bookmark.Parent.ParserRevision : undefined;
+        const changed = revision && records.some(({ failure }) => revision !== (failure.reviewed ?? failure.revision));
+        const probe = policy.Status(site) === 'testing';
+        const mediaProbe = probe && !policy.sites[site].list?.until;
+        const loggedSkips = new Set<string>();
+        const logSkip = (reason: string, chapter: Chapter) => {
+            if (!['paid', 'login required', 'region restricted', 'unreleased', 'removed', 'restricted'].includes(reason)) return;
+            const key = `${downloadKey(chapter)}::${reason}`;
+            if (loggedSkips.has(key)) return;
+            loggedSkips.add(key);
+            const inferred = this.manager.Inferred(chapter);
+            const display = chapterDisplay(chapter, policy.sites[site]?.indicators);
+            void policy.Log({ site, series: bookmark.Title, chapter: chapter.Title, result: `skipped: ${reason}`,
+                detail: inferred ? `Inferred from ${inferred.source} · ${display.text}` : display.match ? `${display.match.label} · ${display.text}` : display.text,
+                url: chapterPageUrl(chapter) });
+        };
+        const detail = (reason: string, chapter?: Chapter | string) => {
+            const row = { site, series: bookmark.Title, reason };
+            if (chapter instanceof Chapter) {
+                const display = chapterDisplay(chapter, policy.sites[site]?.indicators);
+                const inferred = this.manager.Inferred(chapter);
+                report.details.push({ ...row, chapter: chapter.Title,
+                    text: display.text !== chapter.Title ? display.text : undefined,
+                    indicator: display.match?.label ?? (isRestricted(chapter.Access) ? display.badge : undefined),
+                    url: chapterPageUrl(chapter), inferred: inferred ? `same row as ${inferred.source}` : undefined });
+            } else report.details.push({ ...row, chapter });
+        };
+        const skip = (reason: string, chapter: Chapter | string) => {
+            detail(reason, chapter);
+            report.skipped[reason] = (report.skipped[reason] || 0) + 1;
+            if (chapter instanceof Chapter) logSkip(reason, chapter);
+        };
+        const reason = bookmark.IsOrphaned ? 'website missing'
+            : policy.Blocked(site) ? policy.Status(site)
+                : pref.cadence === 'suspended' ? 'series suspended'
+                    : automatic && pref.cadence === 'completed' ? 'completed'
+                        : automatic && pref.retryListAt > Date.now() ? 'chapter list cooldown'
+                            : automatic && !changed && (!probe || mediaProbe && pref.checked >= policy.sites[site].media.until)
+                                && !due(pref, this.settings.OpenScope().Get<Numeric>(Key.DownloadScheduleInterval).Value) ? 'not due'
+                                : probe && (testing.has(site) || mediaProbe && (check || verify)) ? 'awaiting recovery test' : '';
+        if (reason) {
+            detail(reason);
+            report.skippedSeries++;
+            return;
+        }
+        if (!check && !ctx.scanned) {
+            await this.scanner.Scan();
+            ctx.scanned = true;
+        }
+        report.current = bookmark.Title;
+        this.Report.Value = { ...report };
+        if (!policy.CanStart(site, mediaProbe ? 'media' : 'list')) {
+            detail('awaiting website recovery');
+            report.skippedSeries++;
+            return;
+        }
+        if (probe) testing.add(site);
+        const operation = policy.Begin(site);
+        try {
+            await bookmark.Update();
+        } catch (error) {
+            const category = classify(error);
+            if (!['offline', 'cancelled', 'disk', 'storage', 'rate limit'].includes(category)) deferList(pref);
+            policy.Failure(site, 'list', error, bookmark.StorageKey);
+            detail(`chapter list: ${category}`);
+            report.failed++;
+            let listUrl: string | undefined;
+            try { if (bookmark.Parent instanceof MangaPlugin) listUrl = pageUrl(bookmark.Parent.URI, bookmark.Identifier); } catch { /* no usable base URL */ }
+            await policy.Log({ site, series: bookmark.Title, chapter: '', result: classify(error), detail: String(error), url: listUrl });
+            return;
+        } finally { operation.finish(); }
+        if (this.cancelled) return;
+        policy.Success(site, 'list', probe && !mediaProbe);
+        delete pref.listFailures;
+        delete pref.retryListAt;
+        try {
+            await this.flags.LoadContainerFlags(bookmark);
+            const entries = bookmark.Entries.Value.filter((item): item is Chapter => item instanceof Chapter);
+            await this.manager.RefreshChapters(entries);
+            this.manager.LearnFromEntries(entries);
+            const byId = new Map(entries.map(chapter => [chapter.Identifier, chapter]));
+            for (const { key, failure } of records) {
+                const chapter = byId.get(failure.id);
+                const explicit = chapter?.Parent.ChapterAccess.get(failure.id) ?? bookmark.ChapterAccess?.get(failure.id);
+                const access = explicit ?? chapter?.Access ?? 'unknown';
+                // Text filters are reversible. Keep their evidence separate
+                // from parser holds, retry dates and attempt counters.
+                const updated = chapter && (failure.explicit !== (explicit !== undefined)
+                    || JSON.stringify(failure.row) !== JSON.stringify(chapter.Row));
+                if (updated) {
+                    failure.row = chapter.Row;
+                    failure.explicit = explicit !== undefined;
+                }
+                if (reviewFailure(failure, revision, access, explicit !== undefined) || updated) {
+                    await this.manager.SaveReview(key);
+                }
+            }
+            for (const [id, access] of bookmark.ChapterAccess ?? []) {
+                if (!byId.has(id) && isRestricted(access)) skip(access, records.find(r => r.failure.id === id)?.failure.chapter ?? id);
+            }
+            const latest = entries[0]?.Identifier;
+            if (latest !== pref.latest) {
+                if (pref.changed) pref.monthly = Date.now() - pref.changed >= 20 * Day;
+                pref.latest = latest;
+                pref.changed = Date.now();
+            }
+            const unseen = new Set(automatic || check ? await bookmark.GetUnflaggedContent() : []);
+            if (!entries.length && !bookmark.ChapterAccess?.size) detail('empty chapter list');
+            if (check) {
+                for (const chapter of entries) {
+                    const restriction = this.manager.Restriction(chapter);
+                    if (restriction) skip(restriction, chapter);
+                    else if (unseen.has(chapter)) report.found++;
+                }
+                report.checked++;
+                pref.checked = Date.now();
+                return;
+            }
+            if (verify) this.scanner.Gaps(entries);
+            const candidates: Chapter[] = [];
+            const reservations = new Map<Chapter, { path: string; alias: string }>();
+            for (const chapter of entries) {
+                if (this.cancelled) break;
+                const key = downloadKey(chapter);
+                if (recovered && (!this.manager.Recovered(key) || chapter.Access !== 'viewable')) continue;
+                const restriction = this.manager.Restriction(chapter);
+                if (restriction && !verify) {
+                    skip(restriction, chapter);
+                    continue;
+                }
+                const number = chapterNumber(chapter.Title);
+                const group = pref.primary || bookmark.StorageKey;
+                const alias = linked.has(group) && number !== undefined ? `${group}::${number + (pref.offset || 0)}` : '';
+                const path = this.scanner.Path(chapter).join('/');
+                const state = await this.scanner.Inspect(chapter, verify, !restriction);
+                if (state === 'stored' || state === 'moved' || state === 'removed') {
+                    if (alias) claimed.add(alias);
+                    skip(state === 'removed' ? 'removed by retention' : state, chapter);
+                    continue;
+                }
+                if (verify) continue;
+                if (automatic && !unseen.has(chapter)) {
+                    skip('viewed or reading', chapter);
+                    continue;
+                }
+                reservations.set(chapter, { path, alias });
+                candidates.push(chapter);
+            }
+            if (!this.cancelled && candidates.length) {
+                report.found += candidates.length;
+                const result = await this.manager.EnqueueWithOptions(candidates, {
+                    probeKey: mediaProbe ? candidates.map(downloadKey).find(key => this.manager.ProbeCandidate(key)) : undefined,
+                    recovered, entries, pincer: automatic || mode === 'all',
+                    claim: chapter => {
+                        const { path, alias } = reservations.get(chapter);
+                        if (paths.has(path) || alias && claimed.has(alias)) return false;
+                        paths.add(path);
+                        if (alias) claimed.add(alias);
+                        return true;
+                    },
+                    onSkip: (item, reason) => {
+                        detail(reason, item instanceof Chapter ? item : item.Title);
+                        if (item instanceof Chapter) logSkip(reason, item);
+                    }
+                });
+                report.accepted += result.accepted;
+                for (const [reason, count] of Object.entries(result.skipped)) report.skipped[reason] = (report.skipped[reason] ?? 0) + count;
+            }
+            if (!this.cancelled) {
+                report.checked++;
+                if (!verify && !recovered) pref.checked = Date.now();
+            }
+        } catch (error) {
+            detail('local error');
+            report.failed++;
+            await policy.Log({ site, series: bookmark.Title, chapter: '', result: 'local error', detail: String(error) });
+        }
+
+    }
+
+    private async RunPool<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+        let index = 0;
+        const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+            while (index < items.length && !this.cancelled) {
+                const item = items[index++];
+                await work(item);
+            }
+        });
+        await Promise.all(workers);
     }
 
     public async RemoveRead() {
