@@ -15,6 +15,7 @@
     };
     let { job, taskerror = $bindable() }: Props = $props();
     let status = $state(Status.Queued);
+    let waitingToSave = $state(false);
     let progress = $state(0);
     let restriction = $state('');
     $effect(() => {
@@ -37,6 +38,7 @@
         const update = () => {
             progress = task.Progress.Value;
             status = task.Status.Value;
+            waitingToSave = task.WaitingToSave.Value;
         };
         const schedule = () => frame ??= requestAnimationFrame(() => {
             frame = undefined;
@@ -44,10 +46,12 @@
         });
         update();
         task.Status.Subscribe(update);
+        task.WaitingToSave.Subscribe(update);
         task.Progress.Subscribe(schedule);
         return () => {
             cancelAnimationFrame(frame);
             task.Status.Unsubscribe(update);
+            task.WaitingToSave.Unsubscribe(update);
             task.Progress.Unsubscribe(schedule);
         };
     });
@@ -73,7 +77,8 @@
         >
             {#snippet labelChildren()}
                 <div class="label">
-                    {job.Media.Title} · {status}
+                    {job.Media.Title} · {status === Status.Processing ? waitingToSave ? 'Waiting to save' : 'Saving'
+                        : status === Status.Downloading ? 'Downloading' : status}
                     {#if status === Status.Queued && restriction} · Waiting for access: {restriction}{/if}
                     {#if status === Status.Failed && job.Errors.Value.length > 0}
                         <Button

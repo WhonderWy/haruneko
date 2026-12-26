@@ -75,14 +75,16 @@
     let bookmarks = $state.raw<Bookmark[]>([]);
     const selected = $derived(bookmarks.find(b => b.StorageKey === series));
     const controls = [
-        ['parallel', 'Concurrent chapters', 1, 8], ['kib', 'Bandwidth (KiB/s, 0 unlimited)', 0, 1000000],
+        ['parallel', 'Concurrent chapters', 1, 8], ['writes', 'Concurrent filesystem writes', 1, 8],
+        ['kib', 'Bandwidth (KiB/s, 0 unlimited)', 0, 1000000],
         ['reserve', 'Free space reserve (MiB)', 0, 10000000], ['start', 'Batch start hour', 0, 23],
         ['end', 'Batch end hour (same = all day)', 0, 23], ['threshold', 'Failures before suspension', 1, 100],
         ['recoveryHours', 'Hours before retry', 1, 720], ['retentionDays', 'Read archives: keep days (0 disables cleanup)', 0, 3650],
         ['unavailableAfter', '404s before marking unavailable', 1, 100], ['reviewAfter', 'Failures before review', 1, 100]
     ] as const;
     const controlTitles: Record<string, string> = {
-        parallel: 'Limits simultaneous chapter downloads or website scans across all websites. Scans wait for active downloads to finish.',
+        parallel: 'Limits downloads and scans separately. Each website finishes its active downloads before scanning.',
+        writes: 'How many chapters can save at once. Each writes one file at a time. Keep this at 1 for SMB network drives.',
         kib: 'Caps download throughput — browsing stays responsive while chapters download.',
         reserve: 'Stops downloads before the disk fills — a full drive never corrupts a chapter mid-write.',
         start: 'Batch start hour — downloads only run inside the window you choose.',

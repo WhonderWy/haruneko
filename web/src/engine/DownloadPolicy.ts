@@ -68,7 +68,7 @@ export type WebsitePolicy = {
 };
 export type HistoryItem = { time: number; site: string; series: string; chapter: string; result: string; detail?: string; url?: string };
 export const defaults = {
-    parallel: 1, kib: 0, reserve: 0, start: 0, end: 0, threshold: 3, recoveryHours: 24,
+    parallel: 1, writes: 1, kib: 0, reserve: 0, start: 0, end: 0, threshold: 3, recoveryHours: 24,
     paused: false, retentionDays: 0, unavailableAfter: 3, reviewAfter: 5
 };
 
@@ -94,6 +94,8 @@ export class DownloadPolicy {
         const data = await this.storage.LoadPersistent?.<Pick<DownloadPolicy, 'settings' | 'sites' | 'series' | 'history' | 'storagePause'>>(Store.Downloads, 'preferences');
         if (!data) return;
         Object.assign(this.settings, data.settings);
+        const { writes } = this.settings;
+        if (!Number.isInteger(writes) || writes < 1 || writes > 8) this.settings.writes = defaults.writes;
         if (this.settings.paused) this.warning = this.storagePause = data.storagePause ?? '';
         Object.assign(this.sites, data.sites);
         Object.assign(this.series, data.series);

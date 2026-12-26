@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { withDestination, writeImage, writeOutput } from './VerifiedOutput';
+import { withDestination, writeOutput } from './VerifiedOutput';
+import { ImageDirectoryExporter } from './ImageDirectoryExporter';
+import type { StorageController } from '../StorageController';
 
 function mount() {
     const data = new Blob(['page']);
@@ -38,23 +40,21 @@ describe('network directory exports', () => {
         expect(file.createWritable).toHaveBeenCalledTimes(4);
     });
 
-    it('shares four write slots across image directories', async () => {
+    it('keeps each image directory within one write slot, including while closing files', async () => {
         const gate = Promise.withResolvers<void>();
-        const folders = [mount(), mount()];
-        let active = 0;
-        let peak = 0;
-        const jobs = Array.from({ length: 12 }, (_, i) => {
-            const { directory, data } = folders[i % 2];
-            return writeImage(directory, async () => {
-                peak = Math.max(peak, ++active);
-                await gate.promise;
-                active--;
-                return { name: `${i}.png`, data };
-            });
-        });
-        try { await vi.waitFor(() => expect(peak).toBe(4)); }
-        finally { gate.resolve(); await Promise.all(jobs); }
-        expect(peak).toBe(4);
+        const { directory, data, stream, open } = mount();
+        stream.close.mockReturnValueOnce(gate.promise);
+        const load = vi.fn(async () => data);
+        const exporter = new ImageDirectoryExporter({ LoadTemporary: load } as unknown as StorageController);
+        const parent = { getDirectoryHandle: async () => directory } as unknown as FileSystemDirectoryHandle;
+        const saving = exporter.Export(new Map([[0, 'one'], [1, 'two']]), parent, 'chapter');
+        await vi.waitFor(() => expect(stream.close).toHaveBeenCalledOnce());
+        expect(open).toHaveBeenCalledOnce();
+        expect(load).toHaveBeenCalledOnce();
+        gate.resolve();
+        await saving;
+        expect(open.mock.calls).toEqual([['1.bin', { create: true }], ['2.bin', { create: true }]]);
+        expect(stream.close).toHaveBeenCalledTimes(2);
     });
 
     it('serializes identical destinations and releases them after failure', async () => {

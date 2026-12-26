@@ -21,13 +21,16 @@ export class DownloadTask {
     public readonly Created = new Date();
 
     public Saving = false;
+    public readonly WaitingToSave = new Observable(false);
     public Manual = false;
     public Assessment?: Assessment;
     public Recovery = false;
-    constructor(public readonly Media: StoreableMediaContainer<MediaItem>, private readonly storageController: StorageController, private readonly proxy?: ProxyManager, public readonly Pages?: DownloadPages) {}
+    constructor(public readonly Media: StoreableMediaContainer<MediaItem>, private readonly storageController: StorageController,
+        private readonly proxy?: ProxyManager, public readonly Pages?: DownloadPages,
+        private readonly save: (store: () => Promise<void>) => Promise<void> = store => store()) {}
 
     public Pause() {
-        if (this.status.Value === Status.Downloading) this.Abort();
+        if (this.status.Value === Status.Downloading || this.WaitingToSave.Value) this.Abort();
         if (this.status.Value === Status.Queued) this.status.Value = Status.Paused;
     }
 
@@ -111,14 +114,20 @@ export class DownloadTask {
             }
             cancellator.signal.throwIfAborted();
             if(this.errors.Value.length === 0) {
-                this.Saving = true;
+                this.WaitingToSave.Value = true;
                 this.UpdateProgress(-1 * this.Media.Entries.Value.length);
                 this.status.Value = Status.Processing;
-                await this.Media.Store(new Map([...resourcemap].sort(([a], [b]) => a - b)));
+                await this.save(() => {
+                    this.WaitingToSave.Value = false;
+                    cancellator.signal.throwIfAborted();
+                    this.Saving = true;
+                    return this.Media.Store(new Map([...resourcemap].sort(([a], [b]) => a - b)));
+                });
             }
         } catch(error) {
             if (!cancellator.signal.aborted) this.errors.Push(error instanceof Error ? error : new Error(String(error)));
         } finally {
+            this.WaitingToSave.Value = false;
             const paused = cancellator.signal.aborted && !this.Saving;
             try {
                 if (!this.Pages && resourcemap.size) await this.storageController.RemoveTemporary(...resourcemap.values());

@@ -43,7 +43,9 @@ export class DownloadManager {
     public readonly Ready: Promise<void>;
     private readonly queue = new ObservableArray<DownloadTask, DownloadManager>([], this);
     private readonly active = new Set<DownloadTask>();
-    private scan?: PromiseWithResolvers<void>;
+    private readonly pendingWrites: (() => void)[] = [];
+    private writers = 0;
+    private scan?: { sites: Set<string>; wake: () => void };
     private pauseVersion = 0;
     private readonly paceUntil = new Map<string, number>();
     private readonly clearing = new Set<string>();
@@ -163,7 +165,7 @@ export class DownloadManager {
         const pages = media instanceof Chapter
             ? new DownloadPages(this.storage, 'pages:' + downloadKey(media), this.Policy, media.Parent.Parent.Identifier)
             : undefined;
-        const task = new DownloadTask(media, this.storage, this.proxy, pages);
+        const task = new DownloadTask(media, this.storage, this.proxy, pages, this.SaveOutput);
         task.Manual = manual;
         return task;
     }
@@ -232,19 +234,18 @@ export class DownloadManager {
         await this.EnqueueWithOptions(containers, { manualOverride: containers.length === 1, prioritize: true });
     }
 
-    // Reserve the next turn synchronously, before any directory or policy awaits.
-    public BeginScan(resume: boolean) {
+    // Reserve only the requested websites, before awaiting directory access.
+    public BeginScan(sites: Set<string>, resume: boolean, wake: () => void) {
         if (this.scan) throw new Error('Scan already pending');
-        const turn = this.scan = Promise.withResolvers<void>();
-        if (!this.active.size) turn.resolve();
+        this.scan = { sites, wake };
         const version = this.pauseVersion;
-        return {
-            ready: this.Ready.then(() => {
-                if (resume) this.ResumeRequested(version);
-                return turn.promise;
-            }),
-            cancel: turn.resolve
-        };
+        return this.Ready.then(() => {
+            if (resume) this.ResumeRequested(version);
+        });
+    }
+
+    public HasActive(site: string) {
+        return [...this.active].some(task => this.Site(task) === site);
     }
 
     public EndScan() {
@@ -478,7 +479,7 @@ export class DownloadManager {
     private Eligible(task: DownloadTask) {
         const id = this.Site(task);
         const site = this.Policy.sites[id];
-        if (task.Status.Value !== Status.Queued || site?.paused || site?.limitedUntil > Date.now()) return false;
+        if (task.Status.Value !== Status.Queued || this.scan?.sites.has(id) || site?.paused || site?.limitedUntil > Date.now()) return false;
         if (this.clearing.has(downloadKey(task.Media))) return false;
         const { start, end } = this.Policy.settings;
         if (!task.Manual && (!this.Policy.CanStart(id, 'media') || !inWindow(new Date().getHours(), start, end))) return false;
@@ -492,8 +493,42 @@ export class DownloadManager {
         return active.length < (site?.parallel || 1) && !active.some(item => item.Media.IsSameAs(task.Media));
     }
 
+    private PauseStorage(error: Error) {
+        this.Policy.settings.paused = true;
+        this.Policy.storagePause = this.Policy.warning = `Downloads paused: ${error.message}`;
+        for (const task of this.active) task.Pause();
+    }
+
+    // A permit covers directory creation, all pages and the completion record.
+    // Waiting chapters keep their download slots to bound the temporary backlog.
+    private readonly SaveOutput = async (store: () => Promise<void>) => {
+        const turn = Promise.withResolvers<void>();
+        this.pendingWrites.push(turn.resolve);
+        this.Process();
+        await turn.promise;
+        try {
+            await store();
+        } catch (error) {
+            // Stop waiting saves before handing the permit to the next task.
+            const result = classify(error, true);
+            if (result === 'disk' || result === 'storage') this.PauseStorage(error instanceof Error ? error : new Error(String(error)));
+            throw error;
+        } finally {
+            this.writers--;
+            this.StartWrites();
+        }
+    };
+
+    private StartWrites() {
+        while (this.pendingWrites.length && this.writers < this.Policy.settings.writes) {
+            this.writers++;
+            this.pendingWrites.shift()();
+        }
+    }
+
     public Process() {
-        while (!this.scan && !this.Policy.settings.paused && this.active.size < this.Policy.settings.parallel) {
+        this.StartWrites();
+        while (!this.Policy.settings.paused && this.active.size - this.writers < this.Policy.settings.parallel) {
             const task = this.queue.Value.find(item => this.Eligible(item));
             if (!task || this.proxy && this.proxy.Status.Value.state !== 'ready' || globalThis.navigator?.onLine === false) {
                 if (!this.waiting && this.queue.Value.some(item => item.Status.Value === Status.Queued)) {
@@ -512,7 +547,7 @@ export class DownloadManager {
                 operation.finish();
                 if (task.Recovery) this.paceUntil.set(id, Date.now() + 1000);
                 this.active.delete(task);
-                if (!this.active.size) this.scan?.resolve();
+                if (this.scan?.sites.has(id) && !this.HasActive(id)) this.scan.wake();
                 this.Process();
             });
         }
@@ -560,8 +595,7 @@ export class DownloadManager {
                 const error = task.Errors.Value[0];
                 const result = classify(error, task.Saving);
                 if (result === 'disk' || result === 'storage') {
-                    this.Policy.settings.paused = true;
-                    this.Policy.storagePause = this.Policy.warning = `Downloads paused: ${error.message}`;
+                    this.PauseStorage(error);
                 } else if (result === 'export') {
                     // Retain the page manifest for retry. A local export failure
                     // says nothing about the health of the source website.

@@ -1,6 +1,6 @@
 import { MangaExporter } from './MangaExporter';
 import { SanitizeFileName } from '../StorageController';
-import { writeImage } from './VerifiedOutput';
+import { writeOutput } from './VerifiedOutput';
 
 export class ImageDirectoryExporter extends MangaExporter {
 
@@ -8,10 +8,10 @@ export class ImageDirectoryExporter extends MangaExporter {
         const digits = sourceFileList.size.toString().length;
         const directory = await targetDirectory.getDirectoryHandle(SanitizeFileName(chapterTitle), { create: true });
 
-        const promises = [...sourceFileList].map(([index, tempfile]) =>
-            writeImage(directory, () => super.ReadTempImageData(tempfile, index, digits)));
-
-        const failed = (await Promise.allSettled(promises)).find(result => result.status === 'rejected');
-        if (failed) throw failed.reason;
+        // One file at a time per manager write slot, including transient retries.
+        for (const [index, tempfile] of sourceFileList) {
+            const { name, data } = await this.ReadTempImageData(tempfile, index, digits);
+            await writeOutput(directory, name, data);
+        }
     }
 }

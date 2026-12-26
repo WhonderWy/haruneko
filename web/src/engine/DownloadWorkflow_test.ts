@@ -54,6 +54,10 @@ function storage() {
 const plugin = Object.assign(Object.create(MangaPlugin.prototype), { Identifier: 'site', Title: 'Site' }) as MangaPlugin;
 const manga = new Manga(null, plugin, 'series', 'Series');
 const chapter = (id: string) => new Chapter(null, manga, id, `Chapter ${id}`);
+function otherChapter(site: string, id: string) {
+    const source = Object.assign(Object.create(MangaPlugin.prototype), { Identifier: site, Title: site });
+    return new Manga(null, source, 'series', 'Series').CreateEntry(id, `Chapter ${id}`);
+}
 
 async function fixture(db = storage()) {
     const manager = new DownloadManager(db);
@@ -337,16 +341,92 @@ describe('website incidents and parser review', () => {
 });
 
 describe('persistent downloads', () => {
-    it('keeps downloading after a chapter export fails and retains its pages for retry', async () => {
-        const { manager } = await fixture();
+    function mockImages(items: Chapter[]) {
         vi.stubGlobal('createImageBitmap', async () => ({ close() {} }));
-        const items = ['one', 'two'].map(chapter);
         const fetch = vi.fn(async () => new Blob(['image']));
         for (const item of items) {
             vi.spyOn(item, 'Update').mockResolvedValue(undefined);
             Object.defineProperty(item, 'Entries', { value: { Value: [{ Link: item.Identifier, Fetch: fetch }] } });
             vi.spyOn(item, 'Store').mockResolvedValue(undefined);
         }
+        return fetch;
+    }
+
+    it('defaults to one writer and downloads another site while the first is saving', async () => {
+        const { manager } = await fixture();
+        const items = [chapter('first'), otherChapter('other', 'second'), otherChapter('last', 'third')];
+        const fetch = mockImages(items);
+        const gate = Promise.withResolvers<void>();
+        vi.mocked(items[0].Store).mockReturnValue(gate.promise);
+        await manager.Enqueue(...items);
+        const [first, second, third] = manager.Queue.Value;
+        await vi.waitFor(() => expect(second.WaitingToSave.Value).toBe(true));
+        expect(first.Status.Value).toBe(Status.Processing);
+        expect(first.WaitingToSave.Value).toBe(false);
+        expect(second.Status.Value).toBe(Status.Processing);
+        expect(items[1].Store).not.toHaveBeenCalled();
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(third.Status.Value).toBe(Status.Queued);
+        gate.reject(new DOMException('changed', 'InvalidStateError'));
+        await vi.waitFor(() => expect(third.Status.Value).toBe(Status.Completed));
+        expect(second.Status.Value).toBe(Status.Completed);
+        expect(first.Status.Value).toBe(Status.Failed);
+        expect(items[1].Store).toHaveBeenCalledBefore(vi.mocked(items[2].Store));
+    });
+
+    it('stops waiting saves on disk exhaustion and reuses their pages after resume', async () => {
+        const { manager } = await fixture();
+        const items = [chapter('first'), otherChapter('other', 'second')];
+        const fetch = mockImages(items);
+        const gate = Promise.withResolvers<void>();
+        vi.mocked(items[0].Store).mockReturnValue(gate.promise);
+        await manager.Enqueue(...items);
+        const second = manager.Queue.Value[1];
+        await vi.waitFor(() => expect(second.WaitingToSave.Value).toBe(true));
+        gate.reject(new Error('Disk full'));
+        await vi.waitFor(() => expect(second.Status.Value).toBe(Status.Queued));
+        expect(manager.Policy.storagePause).toContain('Disk full');
+        expect(items[1].Store).not.toHaveBeenCalled();
+        await manager.Control('resume');
+        await vi.waitFor(() => expect(second.Status.Value).toBe(Status.Completed));
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('applies live write limits in FIFO order and restores the saved limit', async () => {
+        const { manager, db } = await fixture();
+        manager.Policy.settings.parallel = 4;
+        const items = ['a', 'b', 'c', 'd'].map(id => otherChapter(id, id));
+        mockImages(items);
+        const gates = items.map(() => Promise.withResolvers<void>());
+        const started: number[] = [];
+        items.forEach((item, i) => vi.mocked(item.Store).mockImplementation(async () => {
+            started.push(i);
+            await gates[i].promise;
+        }));
+        await manager.Enqueue(...items);
+        await vi.waitFor(() => expect(manager.Queue.Value.filter(task => task.WaitingToSave.Value)).toHaveLength(3));
+        expect(started).toEqual([0]);
+        manager.Policy.settings.writes = 2;
+        await manager.Policy.Save();
+        manager.Process();
+        await vi.waitFor(() => expect(started).toEqual([0, 1]));
+        expect((await fixture(db)).manager.Policy.settings.writes).toBe(2);
+        manager.Policy.settings.writes = 1;
+        manager.Process();
+        gates[1].resolve();
+        await vi.waitFor(() => expect(manager.Queue.Value[1].Status.Value).toBe(Status.Completed));
+        expect(started).toEqual([0, 1]);
+        gates[0].resolve();
+        await vi.waitFor(() => expect(started).toEqual([0, 1, 2]));
+        gates[2].resolve();
+        gates[3].resolve();
+        await vi.waitFor(() => expect(manager.Queue.Value.every(task => task.Status.Value === Status.Completed)).toBe(true));
+    });
+
+    it('keeps downloading after a chapter export fails and retains its pages for retry', async () => {
+        const { manager } = await fixture();
+        const items = ['one', 'two'].map(chapter);
+        const fetch = mockImages(items);
         vi.mocked(items[0].Store).mockRejectedValueOnce(new DOMException('changed', 'InvalidStateError'));
         await manager.Enqueue(...items);
         await vi.waitFor(() => expect(manager.Queue.Value.map(task => task.Status.Value)).toEqual([Status.Failed, Status.Completed]));
@@ -474,10 +554,16 @@ describe('Download ALL series', () => {
         const settings = { OpenScope: () => ({ Get: () => ({ Value: true }) }) };
         const auto = new AutoDownloadScheduler(manager, scanner as unknown as DownloadDirectoryScanner, bookmarks as unknown as BookmarkPlugin,
             settings as unknown as SettingsManager, { LoadContainerFlags: vi.fn() } as unknown as ItemflagManager);
-        return { auto, bookmark, bookmarks, scanner };
+        const add = (item: Chapter) => {
+            const extra = { ...bookmark, Parent: item.Parent.Parent, StorageKey: `${item.Parent.Parent.Identifier} :: ${item.Identifier}`,
+                Entries: { Value: [item] }, Update: vi.fn(), GetUnflaggedContent: async () => [item] };
+            bookmarks.Entries.Value.push(extra);
+            return extra;
+        };
+        return { auto, bookmark, bookmarks, scanner, add };
     }
 
-    it('finishes every active job, scans, then starts manual, existing and new jobs in order', async () => {
+    it('finishes active jobs on the same site, scans, then starts manual, existing and new jobs in order', async () => {
         const { manager } = await fixture();
         manager.Policy.settings.parallel = manager.Policy.Site('site').parallel = 2;
         const first = Promise.withResolvers<void>();
@@ -509,6 +595,79 @@ describe('Download ALL series', () => {
         scan.resolve();
         await running;
         await vi.waitFor(() => expect(started).toEqual(['a', 'b', 'y', 'x', 'c', 'new']));
+    });
+
+    it('starts new and existing downloads while another website is still scanning', async () => {
+        const { manager } = await fixture();
+        const { auto, bookmark, add } = scanFixture(manager, [chapter('slow')]);
+        const slow = Promise.withResolvers<void>();
+        bookmark.Update.mockReturnValue(slow.promise);
+        add(otherChapter('fast', 'new'));
+        manager.Policy.settings.parallel = 2;
+        const started: string[] = [];
+        vi.spyOn(DownloadTask.prototype, 'Run').mockImplementation(async function(this: DownloadTask) {
+            started.push(this.Media.Identifier);
+            Reflect.set(this.Status, 'Value', Status.Completed);
+        });
+        await manager.EnqueueWithOptions([chapter('queued'), otherChapter('unrelated', 'existing')]);
+        const running = auto.Run('all');
+        await vi.waitFor(() => expect(started).toEqual(['existing', 'new']));
+        expect(auto.Busy).toBe(true);
+        await manager.Enqueue(chapter('manual'));
+        expect(started).toEqual(['existing', 'new']);
+        slow.resolve();
+        expect(await running).toMatchObject({ checked: 2, accepted: 2 });
+        await vi.waitFor(() => expect(started).toEqual(['existing', 'new', 'manual', 'queued', 'slow']));
+    });
+
+    it('does not spend a scan slot waiting for a busy site and holds its queue through its last series', async () => {
+        const { manager } = await fixture();
+        const active = Promise.withResolvers<void>();
+        const lastScan = Promise.withResolvers<void>();
+        const started: string[] = [];
+        vi.spyOn(DownloadTask.prototype, 'Run').mockImplementation(async function(this: DownloadTask) {
+            started.push(this.Media.Identifier);
+            if (this.Media.Identifier === 'active') await active.promise;
+            Reflect.set(this.Status, 'Value', Status.Completed);
+        });
+        await manager.Enqueue(chapter('active'), chapter('queued'));
+        const { auto, bookmark, add } = scanFixture(manager, [chapter('one')]);
+        const last = add(chapter('two'));
+        last.Update.mockReturnValue(lastScan.promise);
+        const other = add(otherChapter('other', 'other'));
+        const running = auto.Run('check');
+        await vi.waitFor(() => expect(other.Update).toHaveBeenCalledOnce());
+        expect(bookmark.Update).not.toHaveBeenCalled();
+        active.resolve();
+        await vi.waitFor(() => expect(last.Update).toHaveBeenCalledOnce());
+        expect(bookmark.Update).toHaveBeenCalledBefore(last.Update);
+        expect(started).toEqual(['active']);
+        lastScan.resolve();
+        expect(await running).toMatchObject({ checked: 3 });
+        await vi.waitFor(() => expect(started).toEqual(['active', 'queued']));
+    });
+
+    it('releases pending websites on cancel but protects an in-flight update until it settles', async () => {
+        const { manager } = await fixture();
+        const { auto, bookmark, add } = scanFixture(manager, [chapter('slow')]);
+        const other = add(otherChapter('other', 'pending'));
+        const gate = Promise.withResolvers<void>();
+        bookmark.Update.mockReturnValue(gate.promise);
+        const started: string[] = [];
+        vi.spyOn(DownloadTask.prototype, 'Run').mockImplementation(async function(this: DownloadTask) {
+            started.push(this.Media.Identifier);
+            Reflect.set(this.Status, 'Value', Status.Completed);
+        });
+        await manager.EnqueueWithOptions([chapter('held'), otherChapter('other', 'released')]);
+        const running = auto.Run('all');
+        await vi.waitFor(() => expect(bookmark.Update).toHaveBeenCalledOnce());
+        expect(started).toEqual([]);
+        auto.Cancel();
+        await vi.waitFor(() => expect(started).toEqual(['released']));
+        expect(other.Update).not.toHaveBeenCalled();
+        gate.resolve();
+        expect(await running).toMatchObject({ cancelled: true, accepted: 0 });
+        await vi.waitFor(() => expect(started).toEqual(['released', 'held']));
     });
 
     it('resumes for Download ALL at the start and respects a newer pause', async () => {

@@ -1,9 +1,6 @@
 import JSZip from 'jszip';
 import { validateImage } from '../DownloadPages';
-import { Priority, TaskPool } from '../taskpool/TaskPool';
 
-// The limit applies across chapters, including image folders on network mounts.
-const writes = new TaskPool(4);
 const destinations = new Map<string, Promise<void>>();
 
 export async function withDestination(path: string, exportChapter: () => Promise<void>) {
@@ -29,17 +26,6 @@ export async function verifyArchive(blob: Blob, count?: number, decode = false) 
 }
 
 // File System Access writable streams commit their temporary file only on close.
-export function writeOutput(directory: FileSystemDirectoryHandle, name: string, blob: Blob) {
-    return writes.Add(() => commit(directory, name, blob), Priority.Normal);
-}
-
-export function writeImage(directory: FileSystemDirectoryHandle, read: () => Promise<{ name: string; data: Blob }>) {
-    return writes.Add(async () => {
-        const { name, data } = await read();
-        await commit(directory, name, data);
-    }, Priority.Normal);
-}
-
 async function matches(file: FileSystemFileHandle, blob: Blob) {
     const current = await file.getFile();
     if (current.size !== blob.size) return false;
@@ -52,7 +38,7 @@ async function matches(file: FileSystemFileHandle, blob: Blob) {
     return true;
 }
 
-async function commit(directory: FileSystemDirectoryHandle, name: string, blob: Blob) {
+export async function writeOutput(directory: FileSystemDirectoryHandle, name: string, blob: Blob) {
     if (!blob.size) throw new Error('Empty output');
     let uncertain = false;
     for (let attempt = 1; ; attempt++) {
