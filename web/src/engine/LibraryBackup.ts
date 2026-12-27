@@ -25,6 +25,11 @@ function integer(value: number, min = 0, max = Number.MAX_SAFE_INTEGER) {
     return Number.isSafeInteger(value) && value >= min && value <= max;
 }
 
+// A portable reading mark is never proof of local archive ownership.
+function portableFlag(flag: ItemFlag): ItemFlag {
+    return { IdentifierHash: flag.IdentifierHash, TitleHash: flag.TitleHash, kind: flag.kind };
+}
+
 function fields(value: object, strings: string[], numbers: string[], booleans: string[] = []) {
     return record(value) && strings.every(key => value[key] === undefined || typeof value[key] === 'string')
         && numbers.every(key => value[key] === undefined || integer(value[key]))
@@ -84,7 +89,8 @@ export class LibraryBackup {
             if (site.media) delete site.media.reason;
         }
         for (const bookmark of this.bookmarks.Entries.Value) {
-            data.flags[bookmark.StorageKey] = await this.storage.LoadPersistent(Store.Itemflags, bookmark.StorageKey) ?? [];
+            const flags = await this.storage.LoadPersistent<ItemFlag[]>(Store.Itemflags, bookmark.StorageKey) ?? [];
+            data.flags[bookmark.StorageKey] = flags.map(portableFlag);
         }
         await this.io.SaveFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), { suggestedName: 'HaruNeko-library.json' });
     }
@@ -99,7 +105,7 @@ export class LibraryBackup {
             const key = bookmark.StorageKey;
             const flags = parsed.flags[key];
             if (Array.isArray(flags)) {
-                await this.storage.SavePersistent(flags, Store.Itemflags, key);
+                await this.storage.SavePersistent(flags.map(portableFlag), Store.Itemflags, key);
                 await this.flags.LoadContainerFlags(bookmark);
             }
             if (parsed.series[key]) this.policy.series[key] = parsed.series[key];
@@ -113,8 +119,9 @@ export class LibraryBackup {
         }
         parsed.policy.scans ??= parsed.policy.parallel;
         for (const key of Object.keys(defaults)) this.policy.settings[key] = parsed.policy[key] ?? defaults[key];
+        if (this.policy.storagePause) this.policy.settings.paused = true;
         Object.assign(this.policy.sites, parsed.sites);
-        this.policy.history = parsed.history.slice(0, 1000);
+        this.policy.ReplaceHistory(parsed.history);
         await this.policy.Save();
     }
 }

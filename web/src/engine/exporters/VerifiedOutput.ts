@@ -4,13 +4,13 @@ import type { OutputTrace } from './FilesystemLog';
 
 const destinations = new Map<string, Promise<void>>();
 
-export async function withDestination(path: string, exportChapter: () => Promise<void>) {
+export async function withDestination<T>(path: string, exportChapter: () => Promise<T>) {
     const previous = destinations.get(path);
     const turn = Promise.withResolvers<void>();
     destinations.set(path, turn.promise);
     try {
         await previous;
-        await exportChapter();
+        return await exportChapter();
     } finally {
         turn.resolve();
         if (destinations.get(path) === turn.promise) destinations.delete(path);
@@ -34,6 +34,7 @@ async function matches(file: FileSystemFileHandle, blob: Blob) {
     for (let i = 0; i < blob.size; i += chunk) {
         const bytes = new Uint8Array(await current.slice(i, i + chunk).arrayBuffer());
         const expected = new Uint8Array(await blob.slice(i, i + chunk).arrayBuffer());
+        if (bytes.length !== expected.length) throw new DOMException('Short filesystem read', 'NotReadableError');
         if (!bytes.every((byte, index) => byte === expected[index])) return false;
     }
     return true;

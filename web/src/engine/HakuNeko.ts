@@ -86,6 +86,7 @@ export class HakuNeko {
             return path;
         };
         await this.#downloadManager.Restore(this.PluginController);
+        window.addEventListener('pagehide', () => void this.#downloadManager.Policy.Flush());
         const enabled = this.SettingsManager.OpenScope().Get<Check>(GlobalKey.CheckNewContent);
         enabled.Subscribe(value => value ? this.#autoDownloadScheduler.Start() : this.#autoDownloadScheduler.Stop());
         if (enabled.Value) await this.#autoDownloadScheduler.Start();

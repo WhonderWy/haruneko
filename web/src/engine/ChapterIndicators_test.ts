@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { classTokenAccess, matchRow, rowFromText } from './ChapterIndicators';
+import { classTokenAccess, inspectIndicators, matchRow, rowFromText } from './ChapterIndicators';
+import type { Chapter } from './providers/MangaPlugin';
 
 describe('rowFromText', () => {
+    it.each(['有料ではありません', '未公開イラスト付き', '公開終了予定 2027年1月'])('does not skip prose containing %s', text => {
+        expect(matchRow('第1話', rowFromText('第1話', `第1話 ${text}`))).toBeUndefined();
+    });
+
+    it('keeps compound badges as one independently reversible indicator', () => {
+        const row = rowFromText('第1話', '第1話 【有料会員限定】');
+        expect(row.labels).toEqual(['有料会員限定']);
+        expect(matchRow('第1話', row, { disabled: ['有料会員限定'] })).toBeUndefined();
+    });
     it('keeps rental-coin evidence as paid while preserving the raw row text', () => {
         const row = rowFromText('第18回', '第18回 70AC 18,212 18 4巻収録');
         expect(row.text).toContain('70AC');
@@ -33,6 +43,10 @@ describe('rowFromText', () => {
 });
 
 describe('HTML class indicators', () => {
+    it('shows built-in class rules in the inspector', () => {
+        const item = { Title: 'Chapter 1', Parent: { Title: 'Series', ChapterAccess: new Map() }, Row: { text: '', labels: ['locked'] } };
+        expect(inspectIndicators([item as unknown as Chapter], {}).find(row => row.label === 'locked')).toMatchObject({ builtin: true, count: 1 });
+    });
     it('maps exact paid and lock-like class names to access', () => {
         expect(classTokenAccess('paid')).toBe('paid');
         expect(classTokenAccess('PAID')).toBe('paid');

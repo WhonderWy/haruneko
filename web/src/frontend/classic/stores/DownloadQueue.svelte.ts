@@ -22,7 +22,7 @@ export class DownloadQueue {
     readonly current = $derived(this.active[0]);
     readonly completed = $derived(this.groups.filter(group => group.counts.completed));
     readonly session = $derived(this.completed.flatMap(group => group.completed)
-        .filter(job => job.CompletedAt !== undefined).sort((a, b) => b.CompletedAt - a.CompletedAt));
+        .filter(job => !job.Restored && job.CompletedAt !== undefined).sort((a, b) => b.CompletedAt - a.CompletedAt));
     waiting = $state(0);
     private readonly running = new Set<DownloadTask>();
     private readonly tracked = new Map<DownloadTask, { status: Status; group: QueueGroup }>();

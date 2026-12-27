@@ -40,7 +40,9 @@ export function reviewFailure(failure: Failure, revision: string, access: Chapte
     const changed = revision && revision !== (failure.reviewed ?? failure.revision);
     const unlocked = explicit && (isRestricted(failure.access) || failure.access === 'unknown') && access === 'viewable';
     const lostAccess = access === 'unknown' && failure.access === 'viewable';
-    if (!changed && !unlocked && !lostAccess && !(isRestricted(access) && access !== failure.access)) return false;
+    const reappeared = failure.access === 'unknown' && access === 'viewable'
+        && ['server', 'connector', 'invalid image', 'unavailable'].includes(failure.reason);
+    if (!changed && !unlocked && !lostAccess && !reappeared && !(isRestricted(access) && access !== failure.access)) return false;
     failure.reviewed = revision;
     if (!explicit && access === 'viewable' && (isRestricted(failure.access) || ['access unknown', 'paid', 'login required', 'region restricted'].includes(failure.reason))) access = 'unknown';
     failure.access = access;
@@ -51,7 +53,7 @@ export function reviewFailure(failure: Failure, revision: string, access: Chapte
         || unlocked && ['access unknown', 'paid', 'login required', 'region restricted'].includes(failure.reason)) {
         failure.hold = undefined;
         failure.retry = true;
-    } else if (unlocked) {
+    } else if (unlocked || reappeared) {
         // Restored access does not waive a server cooldown or an attempt limit.
         failure.hold = failure.exhausted ? 'Needs review' : undefined;
     }

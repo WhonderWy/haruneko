@@ -10,16 +10,30 @@ export function seriesKey(media: Series) {
 }
 
 export function chapterNumber(title: string) {
-    const match = /(?:\b(?:ch(?:apter)?\.?|episode|ep\.?)\s*|#|^\s*)(\d+(?:\.\d+)?)/i.exec(title);
+    const normalized = title.normalize('NFKC');
+    const match = /第\s*(\d+(?:\.\d+)?)\s*(?:話|回)/u.exec(normalized)
+        ?? /(?:\b(?:ch(?:apter)?\.?|episode|ep\.?)\s*|#|^\s*)(\d+(?:\.\d+)?)/i.exec(normalized);
     return match ? Number(match[1]) : undefined;
 }
 
 export function classify(error: unknown, saving = false) {
-    const { status, name, message } = (error ?? {}) as { status?: number; name?: string; message?: string };
-    const text = `${name} ${message ?? error}`;
+    // Wrappers include filenames and chapter names. Only interpret the
+    // original operation's error, preserving explicit storage failures.
+    let cause = error;
+    let storage = false;
+    const seen = new Set<unknown>();
+    while (cause instanceof Error && !seen.has(cause)) {
+        storage ||= cause.name === 'DownloadStorageError';
+        if (cause.cause == null) break;
+        seen.add(cause);
+        cause = cause.cause;
+    }
+    const { status, name, message, code } = (cause ?? {}) as { status?: number; name?: string; message?: string; code?: string };
+    const text = `${name} ${message ?? cause}`;
     if (name === 'AbortError') return 'cancelled';
-    if (/quota|disk full|no space|ENOSPC/i.test(text)) return 'disk';
-    if (/DownloadStorageError|NotAllowedError|permission denied|Settings_Global_MediaDirectory/i.test(text)) return 'storage';
+    if (name === 'QuotaExceededError' || code === 'ENOSPC' || /^(?:quota exceeded|disk full|no space (?:left(?: on device)?|available)|ENOSPC)(?:$|[.:,])/i.test(message ?? '')) return 'disk';
+    if (storage || name === 'DownloadStorageError' || name === 'NotAllowedError' || code === 'EACCES'
+        || /^(?:NotAllowedError|permission denied|Settings_Global_MediaDirectory)(?:$|[.:,])/i.test(message ?? '')) return 'storage';
     if (saving) return 'export';
     if (/NotFoundError/i.test(text)) return 'storage';
     if (globalThis.navigator?.onLine === false || /ERR_INTERNET_DISCONNECTED/i.test(text)) return 'offline';
@@ -85,6 +99,10 @@ export class DownloadPolicy {
     private nextTransfer = 0;
     private readonly operations = new Map<string, number>();
     private writing = Promise.resolve();
+    private pending?: Promise<void>;
+    private historyDirty = false;
+    private logTimer?: ReturnType<typeof setTimeout>;
+    private deferredLogs?: PromiseWithResolvers<void>;
 
     constructor(private storage: StorageController) {
         this.Ready = this.Load();
@@ -98,26 +116,58 @@ export class DownloadPolicy {
         this.settings.scans = Number.isInteger(scans) && scans >= 1 && scans <= 8 ? scans : defaults.scans;
         const { writes } = this.settings;
         if (!Number.isInteger(writes) || writes < 1 || writes > 8) this.settings.writes = defaults.writes;
-        if (this.settings.paused) this.warning = this.storagePause = data.storagePause ?? '';
+        this.warning = this.storagePause = data.storagePause ?? '';
+        if (this.storagePause) this.settings.paused = true;
         Object.assign(this.sites, data.sites);
         Object.assign(this.series, data.series);
-        this.history = data.history;
+        this.history = await this.storage.LoadPersistent<HistoryItem[]>(Store.Downloads, 'history') ?? data.history ?? [];
+        this.historyDirty = !!data.history;
     }
 
     Save() {
+        clearTimeout(this.logTimer);
+        this.logTimer = undefined;
+        const deferred = this.deferredLogs;
+        this.deferredLogs = undefined;
+        if (this.pending) {
+            deferred?.resolve(this.pending);
+            return this.pending;
+        }
         this.Changed.Value++;
-        this.writing = this.writing.then(() => this.storage.SavePersistent?.({
-            settings: this.settings, series: this.series, sites: this.sites, history: this.history, storagePause: this.storagePause
-        }, Store.Downloads, 'preferences')).catch(error => {
+        this.pending = this.writing = this.writing.then(async () => {
+            this.pending = undefined;
+            const history = this.historyDirty;
+            this.historyDirty = false;
+            const preferences = this.storage.SavePersistent?.({
+                settings: this.settings, series: this.series, sites: this.sites, storagePause: this.storagePause
+            }, Store.Downloads, 'preferences');
+            await Promise.all([preferences, history && this.storage.SavePersistent?.(this.history, Store.Downloads, 'history')]);
+        }).catch(error => {
+            this.historyDirty = true;
             this.warning = `Unable to save download preferences: ${error}`;
             this.Changed.Value++;
         });
+        deferred?.resolve(this.writing);
         return this.writing;
+    }
+
+    ReplaceHistory(items: HistoryItem[]) {
+        this.history = items.slice(0, 1000);
+        this.historyDirty = true;
+    }
+
+    Flush() {
+        return this.historyDirty ? this.Save() : this.writing;
     }
 
     Log(item: Omit<HistoryItem, 'time'>) {
         this.history.unshift({ ...item, time: Date.now() });
         if (this.history.length > 1000) this.history.pop();
+        this.historyDirty = true;
+        if (item.result.startsWith('skipped:')) {
+            this.logTimer ??= setTimeout(() => void this.Save(), 250);
+            return (this.deferredLogs ??= Promise.withResolvers<void>()).promise;
+        }
         return this.Save();
     }
 

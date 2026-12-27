@@ -1,6 +1,17 @@
 import type { StorageController } from './StorageController';
 import { Store } from './StorageController';
 import type { Failure } from './DownloadRecovery';
+import type { DownloadDestination } from './providers/MediaPlugin';
+
+export type Completion = {
+    site: string; series: string; title: string; id: string; chapter: string;
+    time: number; destination: DownloadDestination;
+};
+type Downloaded = { downloadedAt: number; path: string; completion?: Completion };
+
+export function destinationKey(path: string) {
+    return path.normalize('NFC').toLowerCase();
+}
 
 export interface DownloadScheduleEntry {
     key: string;
@@ -15,7 +26,8 @@ export interface DownloadScheduleEntry {
 export class DownloadScheduler {
     public readonly Ready: Promise<unknown>;
     private schedule: Record<string, DownloadScheduleEntry> = {};
-    private downloaded: Record<string, { downloadedAt: number; path: string }> = {};
+    private downloaded: Record<string, Downloaded> = {};
+    private readonly owners = new Map<string, Set<string>>();
 
     constructor(private readonly storageController: StorageController) {
         this.Ready = Promise.all([this.LoadSchedule(), this.LoadDownloaded()]);
@@ -34,9 +46,10 @@ export class DownloadScheduler {
 
     private async LoadDownloaded(): Promise<void> {
         try {
-            const data = await this.storageController.LoadPersistent<Record<string, { downloadedAt: number; path: string }>>(Store.DownloadedChapters);
+            const data = await this.storageController.LoadPersistent<Record<string, Downloaded>>(Store.DownloadedChapters);
             if (data && typeof data === 'object') {
                 this.downloaded = { ...data, ...this.downloaded };
+                for (const [key, entry] of Object.entries(this.downloaded)) this.Index(key, entry.path);
             }
         } catch (error) {
             console.warn('Unable to load downloaded chapters', error);
@@ -120,7 +133,7 @@ export class DownloadScheduler {
     /**
      * Mark a chapter as downloaded.
      */
-    public MarkDownloaded(key: string, path = ''): void {
+    public MarkDownloaded(key: string, path = '', completion?: Completion) {
         const now = Date.now();
 
         if (this.schedule[key]) {
@@ -139,9 +152,41 @@ export class DownloadScheduler {
             };
         }
 
-        this.downloaded[key] = { downloadedAt: now, path };
-        this.SaveSchedule(key);
-        this.SaveDownloaded(key);
+        this.Unindex(key);
+        this.downloaded[key] = { downloadedAt: now, path, completion };
+        this.Index(key, path);
+        return Promise.all([this.SaveSchedule(key), this.SaveDownloaded(key)]);
+    }
+
+    private Index(key: string, path: string) {
+        if (!path) return;
+        const id = destinationKey(path);
+        const owners = this.owners.get(id) ?? new Set<string>();
+        owners.add(key);
+        this.owners.set(id, owners);
+    }
+
+    private Unindex(key: string) {
+        const path = this.downloaded[key]?.path;
+        if (!path) return;
+        const id = destinationKey(path);
+        const owners = this.owners.get(id);
+        owners?.delete(key);
+        if (!owners?.size) this.owners.delete(id);
+    }
+
+    public Owners(path: string): ReadonlySet<string> | undefined {
+        return this.owners.get(destinationKey(path));
+    }
+
+    public Completions() {
+        return Object.values(this.downloaded).map(item => item.completion).filter(Boolean);
+    }
+
+    public async ForgetCompletion(key: string) {
+        if (!this.downloaded[key]?.completion) return;
+        delete this.downloaded[key].completion;
+        await this.SaveDownloaded(key);
     }
 
     /**
@@ -241,6 +286,7 @@ export class DownloadScheduler {
      * Clear downloaded status for a chapter.
      */
     public ClearDownloaded(key: string): void {
+        this.Unindex(key);
         delete this.downloaded[key];
         void this.storageController.RemovePersistent(Store.DownloadedChapters, key).catch(console.warn);
     }

@@ -33,6 +33,17 @@ describe('network directory exports', () => {
         expect(file.getFile).toHaveBeenCalledOnce();
     });
 
+    it('rechecks a short read after an uncertain close before declaring success', async () => {
+        const { stream, data, directory, file } = mount();
+        stream.close.mockRejectedValueOnce(changed);
+        const short = new Blob(['page']);
+        vi.spyOn(short, 'slice').mockReturnValue(new Blob(['pa']));
+        file.getFile.mockResolvedValueOnce(short);
+        await writeOutput(directory, '01.png', data);
+        expect(file.getFile).toHaveBeenCalledTimes(2);
+        expect(stream.write).toHaveBeenCalledOnce();
+    });
+
     it('rewrites a mismatched commit even when the existing file has the same size', async () => {
         const { stream, data, directory, file } = mount();
         stream.close.mockRejectedValueOnce(changed);

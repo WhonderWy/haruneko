@@ -264,7 +264,7 @@
         {#if report}
             <div class="statusline">
                 <progress aria-label="Series checked" max={report.total || 1} value={report.checked + report.failed + report.skippedSeries}></progress>
-                <span>{report.cancelled ? 'Stopped · ' : ''}{report.checked}/{report.total} series checked · {report.skippedSeries} skipped · {report.failed} errors · {report.found} candidates · {report.accepted} queued</span>
+                <span>{report.cancelled ? 'Stopped · ' : ''}{report.checked + report.failed + report.skippedSeries}/{report.total} series processed · {report.checked} checked · {report.skippedSeries} skipped · {report.failed} errors · {report.found} candidates · {report.accepted} queued</span>
             </div>
         {/if}
         {#if notice}

@@ -7,7 +7,7 @@ import { chapterNumber, classify, Day, interval, inWindow, type SeriesPolicy } f
 import { Chapter, MangaPlugin } from './providers/MangaPlugin';
 import type { Bookmark } from './providers/Bookmark';
 import type { BookmarkPlugin } from './providers/BookmarkPlugin';
-import { FlagType, type ItemflagManager } from './ItemflagManager';
+import type { ItemflagManager } from './ItemflagManager';
 import type { Check, Numeric, SettingsManager } from './SettingsManager';
 import { Key } from './SettingsGlobal';
 import { SetInterval, ClearInterval } from './BackgroundTimers';
@@ -298,6 +298,7 @@ export class AutoDownloadScheduler {
             for (const { key, failure } of records) {
                 const chapter = byId.get(failure.id);
                 const explicit = chapter?.Parent.ChapterAccess.get(failure.id) ?? bookmark.ChapterAccess?.get(failure.id);
+                if (!chapter && explicit === undefined) continue;
                 const access = explicit ?? chapter?.Access ?? 'unknown';
                 // Text filters are reversible. Keep their evidence separate
                 // from parser holds, retry dates and attempt counters.
@@ -355,7 +356,7 @@ export class AutoDownloadScheduler {
                 const alias = linked.has(group) && number !== undefined ? `${group}::${number + (pref.offset || 0)}` : '';
                 const path = this.scanner.Path(chapter).join('/');
                 const state = await this.scanner.Inspect(chapter, verify, !restriction);
-                if (state === 'stored' || state === 'moved' || state === 'removed') {
+                if (state === 'stored' || state === 'moved' || state === 'removed' || state === 'unverified' || state === 'conflict') {
                     if (alias) claimed.add(alias);
                     skip(state === 'removed' ? 'removed by retention' : state, chapter);
                     continue;
@@ -414,24 +415,22 @@ export class AutoDownloadScheduler {
 
     private async RunPool(items: Bookmark[], ctx: ScanContext) {
         const pending = items.slice();
-        // Snapshot source ordering. Only an alternative has to wait for a
-        // higher-priority source; a slow alternative cannot hold up its primary.
+        // Resolve stored copies and reservations together per linked group.
+        // Unrelated sites can start downloading as soon as their scan finishes.
         const sources = new Map<Bookmark, Bookmark[]>();
         for (const group of Map.groupBy(items, item => this.manager.Policy.series[item.StorageKey]?.primary || item.StorageKey).values()) {
+            group.sort((a, b) => Number(!!this.manager.Policy.series[a.StorageKey]?.primary) - Number(!!this.manager.Policy.series[b.StorageKey]?.primary));
             for (const item of group) sources.set(item, group);
         }
         const finished = new Set<Bookmark>();
         const admit = async (item: Bookmark) => {
             finished.add(item);
             const group = sources.get(item);
-            if (group[0] !== item) return;
-            // Leave the head in place across awaits so only one worker drains
-            // each group, including when the next scan completes mid-admission.
-            while (!this.cancelled && finished.has(group[0])) {
-                const source = group[0];
+            if (!group.every(source => finished.has(source))) return;
+            for (const source of group) {
+                if (this.cancelled) break;
                 await ctx.admissions.get(source)?.();
                 ctx.admissions.delete(source);
-                group.shift();
             }
         };
         const { report } = ctx;
@@ -507,7 +506,7 @@ export class AutoDownloadScheduler {
     public async RemoveRead() {
         let removed = 0;
         for (const chapter of this.scanner.expired) {
-            if (await this.flags.GetItemFlagType(chapter) === FlagType.Viewed && await this.scanner.RemoveRead(chapter)) removed++;
+            if (await this.flags.IsConfirmedViewed(chapter) && await this.scanner.RemoveRead(chapter)) removed++;
         }
         return removed;
     }

@@ -102,9 +102,7 @@ export function rowFromText(title: string, text: string, labels: readonly string
         else add(label);
     }
     const residual = normalizedTitle ? normalizedText.replaceAll(normalizedTitle, ' ') : normalizedText;
-    for (const label of japanese.keys()) {
-        if (residual.includes(label)) add(label);
-    }
+    for (const token of residual.split(/[\s【】[\]「」()、。:|·・]+/u)) if (japanese.has(token)) add(token);
     for (const phrase of ['待てば無料', '期間限定無料', '無料', '先読み', '試し読み', '購入済み', 'FREE']) {
         if (!residual.includes(phrase)) continue;
         if (phrase === '無料' && (residual.includes('待てば無料') || residual.includes('期間限定無料'))) continue;
@@ -271,6 +269,6 @@ export function inspectIndicators(chapters: readonly Chapter[], rules: Indicator
     }
     const labels = new Set([...counts.keys(), ...rules.ignore ?? [], ...rules.disabled ?? [], ...japanese.keys()]);
     return Array.from(labels, label => ({
-        label, builtin: japanese.has(label), count: counts.get(label)?.count ?? 0, examples: counts.get(label)?.examples ?? []
+        label, builtin: japanese.has(label) || !!classTokenAccess(label), count: counts.get(label)?.count ?? 0, examples: counts.get(label)?.examples ?? []
     })).sort((a, b) => Number(!!rules.ignore?.includes(b.label)) - Number(!!rules.ignore?.includes(a.label)) || b.count - a.count);
 }

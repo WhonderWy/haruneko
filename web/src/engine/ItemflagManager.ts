@@ -3,6 +3,7 @@ import type { MediaChild, MediaContainer } from './providers/MediaPlugin';
 import { type StorageController, Store } from './StorageController';
 
 export type ItemFlag = {
+    Identifier?: string,
     IdentifierHash: string,
     TitleHash: string,
     kind: FlagType,
@@ -33,6 +34,7 @@ export class ItemflagManager {
     public readonly ContainerFlagsEventChannel = new Observable<MediaContainer<MediaChild>, this>(null, this);
 
     private items = new Map<string, ItemFlag[]>();
+    private readonly legacyCollisions = new WeakMap<readonly MediaContainer<MediaChild>[], Set<string>>();
     constructor(private readonly storage: StorageController) {}
 
     public async LoadContainerFlags(media: MediaContainer<MediaChild>) {
@@ -57,9 +59,48 @@ export class ItemflagManager {
     }
 
     private IsContainerSameItem(flag: ItemFlag, container: MediaContainer<MediaChild>): boolean {
-        const doesIdentifierMatch = flag.IdentifierHash === this.Hash(container.Identifier);
-        const doesTitleMatch = flag.TitleHash === this.Hash(container.Title);
-        return doesIdentifierMatch || doesTitleMatch;
+        if (flag.Identifier !== undefined) return flag.Identifier === container.Identifier;
+        if (flag.IdentifierHash !== this.Hash(container.Identifier)) return false;
+        // Legacy marks cannot distinguish different IDs with the same hash.
+        const entries = container.Parent.Entries.Value;
+        let collisions = this.legacyCollisions.get(entries);
+        if (!collisions) {
+            const ids = new Map<string, string>();
+            collisions = new Set();
+            for (const entry of entries) {
+                const hash = this.Hash(entry.Identifier);
+                if (ids.has(hash) && ids.get(hash) !== entry.Identifier) collisions.add(hash);
+                ids.set(hash, entry.Identifier);
+            }
+            this.legacyCollisions.set(entries, collisions);
+        }
+        return !collisions.has(flag.IdentifierHash);
+    }
+
+    // Legacy hashes and title-only migration matches cannot authorize deletion.
+    public async IsConfirmedViewed(item: MediaContainer<MediaChild>) {
+        const flags = await this.GetContainerItemsFlags(item.Parent);
+        return !!item.Identifier && flags?.find(flag => flag.Identifier === item.Identifier)?.kind === FlagType.Viewed;
+    }
+
+    public async MigrateFlags(from: MediaContainer<MediaChild>, to: MediaContainer<MediaChild>) {
+        const old = await this.GetContainerItemsFlags(from) ?? [];
+        if (!old.length) return;
+        const flags = [...await this.GetContainerItemsFlags(to) ?? []];
+        const grouped = (container: MediaContainer<MediaChild>) => Map.groupBy(
+            container.Entries.Value.filter((item): item is MediaContainer<MediaChild> => 'Identifier' in item),
+            item => this.Hash(item.Title));
+        const titles = grouped(to);
+        const originals = grouped(from);
+        for (const flag of old) {
+            const matches = titles.get(flag.TitleHash);
+            const original = originals.get(flag.TitleHash);
+            if (matches?.length !== 1 || original?.length !== 1 || !this.IsContainerSameItem(flag, original[0])
+                || matches[0].Title !== original[0].Title || flags.some(existing => this.IsContainerSameItem(existing, matches[0]))) continue;
+            flags.push({ IdentifierHash: this.Hash(matches[0].Identifier), TitleHash: flag.TitleHash, kind: flag.kind });
+        }
+        await this.SaveContainerFlags(to, flags);
+        this.items.set(this.StorageKey(to), flags);
     }
 
     /* Retrieves the flags of a media */
@@ -72,6 +113,7 @@ export class ItemflagManager {
     /* Add a flag of an item */
     public async FlagItem(entry: MediaContainer<MediaChild>, kind: FlagType) {
         const newflag: ItemFlag = {
+            Identifier: entry.Identifier,
             IdentifierHash: this.Hash(entry.Identifier),
             TitleHash: this.Hash(entry.Title),
             kind: kind,
@@ -81,9 +123,11 @@ export class ItemflagManager {
             // Ignore all previous flags and add flag viewed on all items after entry
             // TODO: Manage flags context per language in case of multiple current flag (1 per language)
             const items = entry.Parent?.Entries.Value;
-            const entryIndex = items?.indexOf(entry);
+            const entryIndex = items?.findIndex(item => item.Identifier === entry.Identifier);
+            if (entryIndex < 0) return;
             items.forEach((item, index) => {
                 if (index > entryIndex) flags.push({
+                    Identifier: item.Identifier,
                     IdentifierHash: this.Hash(item.Identifier),
                     TitleHash: this.Hash(item.Title),
                     kind: FlagType.Viewed,
@@ -91,10 +135,7 @@ export class ItemflagManager {
             });
         }
         else flags = await this.GetContainerItemsFlags(entry.Parent) ?? [];
-        flags = flags.filter(flag => {
-            return !(newflag.IdentifierHash === flag.IdentifierHash)
-                && !(newflag.TitleHash === flag.TitleHash);
-        });
+        flags = flags.filter(flag => !this.IsContainerSameItem(flag, entry));
         flags.push(newflag);
         this.items.set(this.StorageKey(entry.Parent), flags);
         await this.SaveContainerFlags(entry.Parent, flags);

@@ -5,7 +5,7 @@ import { Channels, IPC } from './ipc/InterProcessCommunication';
 import { RPCServer } from '../../src/rpc/Server';
 import { RemoteProcedureCallContract } from './ipc/RemoteProcedureCallContract';
 import { downloadOutput, verifyFolder } from '../../src/DownloadOutput';
-import { resolveWindowOptions, type WindowBounds } from '../../src/WindowSize';
+import { resolveWindowOptions, type WindowBounds, type WorkArea } from '../../src/WindowSize';
 import { RemoteProcedureCallManager } from './ipc/RemoteProcedureCallManager';
 
 type CLIOptions = {
@@ -55,15 +55,14 @@ async function OpenWindow() {
     } catch {
         saved = undefined;
     }
-    let workArea = { width: 1280, height: 800 };
+    let displays: WorkArea[] = [];
     try {
         nw.Screen.Init();
-        const area = nw.Screen.screens[0]?.work_area;
-        if (area?.width && area?.height) workArea = { width: area.width, height: area.height };
+        displays = nw.Screen.screens.map(screen => screen.work_area).filter(area => area?.width && area?.height);
     } catch {
         // Fall back to the default size below.
     }
-    const options = resolveWindowOptions(saved, workArea);
+    const options = resolveWindowOptions(saved, displays[0] ?? { width: 1280, height: 800 }, displays);
     const saveState = (win: NWJS_Helpers.win) => {
         const bounds: WindowBounds = { x: win.x, y: win.y, width: win.width, height: win.height };
         void fs.writeFile(stateFile, JSON.stringify(bounds)).catch(console.warn);
@@ -77,8 +76,8 @@ async function OpenWindow() {
         transparent: url ? true : false,
         width: options.width,
         height: options.height,
-        min_width: 640,
-        min_height: 480,
+        min_width: Math.min(640, options.width),
+        min_height: Math.min(480, options.height),
         position: options.centered ? 'center' : undefined,
         //title: 'HakuNeko',
     }, win => win ? resolve(win) : reject()));
@@ -90,7 +89,10 @@ async function OpenWindow() {
     };
     win.on('resize', scheduleSave);
     win.on('move', scheduleSave);
-    win.on('close', () => saveState(win));
+    win.on('close', () => {
+        clearTimeout(saveTimer);
+        saveState(win);
+    });
 
     // NW exposes the backing Chrome window here. onCreated can fire before the tab has a URL.
     const { cWindow } = win as NWJS_Helpers.win & { cWindow: chrome.windows.Window };

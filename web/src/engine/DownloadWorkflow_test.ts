@@ -5,7 +5,7 @@ import { assess, failureRecord, recordOutcome, reviewFailure } from './DownloadR
 import { DownloadManager, downloadKey, pincerOrder } from './DownloadManager';
 import { chapterDisplay, indicator, inspectIndicators, pageUrl, rowSignature, validRules } from './ChapterIndicators';
 import { DownloadPages, validateImage } from './DownloadPages';
-import { classify, Day, defaults, DownloadPolicy, inWindow, retryTime } from './DownloadPolicy';
+import { chapterNumber, classify, Day, defaults, DownloadPolicy, inWindow, retryTime } from './DownloadPolicy';
 import { DownloadScheduler } from './DownloadScheduler';
 import { DownloadTask, Status } from './DownloadTask';
 import { verifyArchive } from './exporters/VerifiedOutput';
@@ -14,7 +14,7 @@ import { Store, type StorageController } from './StorageController';
 import type { PluginController } from './PluginController';
 import type { BookmarkPlugin } from './providers/BookmarkPlugin';
 import { DownloadDirectoryScanner } from './DownloadDirectoryScanner';
-import type { ItemflagManager } from './ItemflagManager';
+import { FlagType, ItemflagManager } from './ItemflagManager';
 import type { SettingsManager } from './SettingsManager';
 import { LibraryBackup } from './LibraryBackup';
 import { InteractiveFileContentProvider } from './InteractiveFileContentProvider';
@@ -75,6 +75,36 @@ afterEach(() => {
 });
 
 describe('download policies', () => {
+    it('parses Japanese chapters, full-width digits and decimal episodes', () => {
+        expect(chapterNumber('第1話「まず名前から」')).toBe(1);
+        expect(chapterNumber('第５１話「いなくならない②」')).toBe(51);
+        expect(chapterNumber('第１２．５回')).toBe(12.5);
+        expect(chapterNumber('特別更新')).toBeUndefined();
+    });
+
+    it('classifies the operation failure independently of the destination name', () => {
+        for (const title of ['Quota', 'No Space', 'Permission denied', 'Disk full']) {
+            const cause = new DOMException('stale handle', 'InvalidStateError');
+            expect(classify(new Error(`${title}/chapter: ${cause}`, { cause }), true)).toBe('export');
+        }
+        expect(classify(new Error('Output', { cause: new DOMException('full', 'QuotaExceededError') }), true)).toBe('disk');
+        expect(classify(new Error('Output', { cause: new Error('No space left on device') }), true)).toBe('disk');
+        expect(classify(new Error('Output', { cause: new DOMException('revoked', 'NotAllowedError') }), true)).toBe('storage');
+    });
+
+    it('coalesces skip history and keeps it separate from preference-only writes', async () => {
+        const { manager, db } = await fixture();
+        const writes = vi.spyOn(db, 'SavePersistent');
+        for (let i = 0; i < 1200; i++) void manager.Policy.Log({ site: 'site', series: 's', chapter: `${i}`, result: 'skipped: paid' });
+        await manager.Policy.Flush();
+        expect(writes.mock.calls.map(call => call[2]).sort()).toEqual(['history', 'preferences']);
+        await Promise.all([manager.Policy.Save(), manager.Policy.Save()]);
+        expect(writes).toHaveBeenCalledTimes(3);
+        const restored = (await fixture(db)).manager.Policy;
+        expect(restored.history).toHaveLength(1000);
+        expect(restored.history[0].chapter).toBe('1199');
+    });
+
     it('inherits the old chapter limit once and persists independent scan capacity', async () => {
         const db = storage();
         const legacy = { ...defaults, parallel: 5, scans: undefined };
@@ -282,6 +312,17 @@ describe('website incidents and parser review', () => {
         }
     });
 
+    it('restores retry eligibility on public sites after a transient omission without bypassing exhausted retries', async () => {
+        const { manager } = await fixture();
+        for (const attempts of [1, 5]) {
+            const entry = failureRecord(chapter('1'), 'server', manager.Policy, attempts);
+            reviewFailure(entry, 'v1', 'unknown');
+            expect(reviewFailure(entry, 'v1', 'viewable')).toBe(true);
+            expect(entry.hold).toBe(attempts === 5 ? 'Needs review' : undefined);
+            expect(entry.retry).toBe(false);
+        }
+    });
+
     it('requires a fresh review before resuming an automatic retry on a newer parser', async () => {
         const { db, manager, scheduler } = await fixture();
         const source = Object.create(plugin) as MangaPlugin;
@@ -370,7 +411,8 @@ describe('persistent downloads', () => {
         const handle = {
             name: 'folder',
             values: () => [].values(),
-            getDirectoryHandle: async (name: string) => {
+            getDirectoryHandle: async (name: string, options?: FileSystemGetDirectoryOptions) => {
+                if (!options?.create) throw new DOMException('No previous chapter', 'NotFoundError');
                 opened.push(name);
                 return handle;
             },
@@ -462,6 +504,8 @@ describe('persistent downloads', () => {
         manager.Policy.settings.parallel = 4;
         const items = ['a', 'b', 'c', 'd'].map(id => otherChapter(id, id));
         mockImages(items);
+        const ready = items.map(() => Promise.withResolvers<void>());
+        items.forEach((item, i) => vi.mocked(item.Update).mockReturnValue(ready[i].promise));
         const gates = items.map(() => Promise.withResolvers<void>());
         const started: number[] = [];
         items.forEach((item, i) => vi.mocked(item.Store).mockImplementation(async () => {
@@ -469,8 +513,13 @@ describe('persistent downloads', () => {
             await gates[i].promise;
         }));
         await manager.Enqueue(...items);
-        await vi.waitFor(() => expect(manager.Queue.Value.filter(task => task.WaitingToSave.Value)).toHaveLength(3));
-        expect(started).toEqual([0]);
+        // FIFO is defined by save requests, independent of network timing.
+        ready[0].resolve();
+        await vi.waitFor(() => expect(started).toEqual([0]));
+        for (const i of [1, 2, 3]) {
+            ready[i].resolve();
+            await vi.waitFor(() => expect(manager.Queue.Value[i].WaitingToSave.Value).toBe(true));
+        }
         manager.Policy.settings.writes = 2;
         await manager.Policy.Save();
         manager.Process();
@@ -484,6 +533,7 @@ describe('persistent downloads', () => {
         gates[0].resolve();
         await vi.waitFor(() => expect(started).toEqual([0, 1, 2]));
         gates[2].resolve();
+        await vi.waitFor(() => expect(started).toEqual([0, 1, 2, 3]));
         gates[3].resolve();
         await vi.waitFor(() => expect(manager.Queue.Value.every(task => task.Status.Value === Status.Completed)).toBe(true));
     });
@@ -561,6 +611,26 @@ describe('persistent downloads', () => {
         expect(restored.getDownloadCooldownDays(task)).toBe(2);
     });
 
+    it('restores local completed paths outside this session and forgets UI entries independently of download status', async () => {
+        const { scheduler, db } = await fixture();
+        const key = downloadKey(chapter('done'));
+        const destination = { path: '/mnt/old/Series/Chapter done.cbz', root: '/mnt/old', parts: ['Series', 'Chapter done.cbz'] };
+        await scheduler.MarkDownloaded(key, destination.parts.join('/'), {
+            site: 'site', series: 'series', title: 'Series', id: 'done', chapter: 'Chapter done', destination, time: 12345
+        });
+        const plugins = { WebsitePlugins: [plugin] } as unknown as PluginController;
+        const restored = (await fixture(db)).manager;
+        await restored.Restore(plugins);
+        const [task] = restored.Queue.Value;
+        expect(task.Status.Value).toBe(Status.Completed);
+        expect(task).toMatchObject({ Restored: true, CompletedAt: 12345, Destination: destination });
+        await restored.Dequeue(task);
+        const next = await fixture(db);
+        await next.manager.Restore(plugins);
+        expect(next.manager.Queue.Value).toHaveLength(0);
+        expect(next.scheduler.IsDownloaded(key)).toBe(true);
+    });
+
     it('reuses successful pages after interruption and discards them if page identities change', async () => {
         vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ close() {} })));
         const db = storage();
@@ -601,6 +671,147 @@ describe('persistent downloads', () => {
         const item = { Parent: null, Fetch: async () => new Blob(['data']) };
         const error = await pages.Fetch([item], new AbortController().signal, new Map(), () => {}).catch(error => error);
         expect(classify(error)).toBe('storage');
+    });
+});
+
+describe('library safety', () => {
+    function seriesWithTitles(id: string, titles: string[]) {
+        const parent = new Manga(null, plugin, id, 'Series');
+        const items = titles.map((title, index) => parent.CreateEntry(`${id}-${index}`, title));
+        Object.defineProperty(parent, 'Entries', { value: { Value: items } });
+        return items;
+    }
+
+    it('does not transfer a read flag or authorize cleanup by title', async () => {
+        const { manager, db } = await fixture();
+        const flags = new ItemflagManager(db);
+        const [read, unread] = seriesWithTitles('same', ['特別更新', '特別更新']);
+        await flags.FlagItem(read, FlagType.Viewed);
+        expect((await flags.GetUnFlaggedItems(read.Parent)).map(entry => entry.Identifier)).toEqual([unread.Identifier]);
+        expect(await flags.GetItemFlagType(unread)).toBeUndefined();
+        const scanner = { expired: [unread, read], RemoveRead: vi.fn(async (_item: Chapter) => true) };
+        const auto = new AutoDownloadScheduler(manager, scanner as unknown as DownloadDirectoryScanner, null, null, flags);
+        expect(await auto.RemoveRead()).toBe(1);
+        expect(scanner.RemoveRead.mock.calls.map(([item]) => item.Identifier)).toEqual([read.Identifier]);
+        await flags.FlagItem(unread, FlagType.Viewed);
+        await flags.UnflagItem(read);
+        expect(await flags.IsConfirmedViewed(unread)).toBe(true);
+        expect(await flags.GetItemFlagType(read)).toBeUndefined();
+    });
+
+    it('does not assign a legacy reading mark when two IDs share its hash', async () => {
+        const db = storage();
+        const parent = new Manga(null, plugin, 'legacy', 'Series');
+        const items = ['Aa', 'BB'].map(id => parent.CreateEntry(id, 'Special'));
+        Object.defineProperty(parent, 'Entries', { value: { Value: items } });
+        await new ItemflagManager(db).FlagItem(items[0], FlagType.Viewed);
+        const key = 'site :: legacy';
+        const flags = await db.LoadPersistent<{ Identifier?: string }[]>(Store.Itemflags, key);
+        delete flags[0].Identifier;
+        await db.SavePersistent(flags, Store.Itemflags, key);
+        const restored = new ItemflagManager(db);
+        expect((await restored.GetUnFlaggedItems(parent)).map(item => item.Identifier)).toEqual(['Aa', 'BB']);
+        await restored.FlagItem(items[0], FlagType.Viewed);
+        expect(await restored.IsConfirmedViewed(items[0])).toBe(true);
+        expect(await restored.GetItemFlagType(items[1])).toBeUndefined();
+    });
+
+    it('migrates unambiguous titles only and does not authorize cleanup from migrated flags', async () => {
+        const flags = new ItemflagManager(storage());
+        const [one, special] = seriesWithTitles('old', ['First', 'Special', 'Special']);
+        const [replacement, other] = seriesWithTitles('new', ['First', 'Special']);
+        await flags.FlagItem(one, FlagType.Viewed);
+        await flags.FlagItem(special, FlagType.Viewed);
+        await flags.MigrateFlags(one.Parent, replacement.Parent);
+        expect(await flags.GetItemFlagType(replacement)).toBe(FlagType.Viewed);
+        expect(await flags.IsConfirmedViewed(replacement)).toBe(false);
+        expect(await flags.GetItemFlagType(other)).toBeUndefined();
+    });
+
+    async function mount() {
+        const { manager, scheduler, db } = await fixture();
+        const [item] = seriesWithTitles('book', ['特別更新']);
+        const read = vi.fn(async () => new Blob(['image']));
+        const output = { kind: 'directory', name: item.Title, values: () => [{ name: '1.png', kind: 'file', getFile: read }] };
+        const reopen = vi.fn(async () => output);
+        const series = { kind: 'directory', name: 'Series', values: () => [output], getDirectoryHandle: reopen };
+        const root = { values: vi.fn(() => [series]), getDirectoryHandle: async () => series };
+        const directory = { EnsureAccess: vi.fn(), Value: root };
+        const settings = { OpenScope: () => ({ Get: (key: string) => key === Key.MediaDirectory ? directory : { Value: false } }) } as unknown as SettingsManager;
+        const scanner = new DownloadDirectoryScanner(db, settings, scheduler, manager.Policy);
+        return { item, db, scanner, scheduler, root, reopen, read };
+    }
+
+    it('blocks a second chapter ID at the same destination during inspection and manual export', async () => {
+        const { item, scanner, scheduler, db } = await mount();
+        const other = item.Parent.CreateEntry('different', item.Title);
+        await scanner.Scan();
+        await scanner.BeginExport(item);
+        await expect(scanner.BeginExport(other)).rejects.toThrow('Destination conflict');
+        await scanner.Scan();
+        expect(await scanner.Inspect(other, false)).toBe('conflict');
+        expect(scheduler.IsDownloaded(downloadKey(other))).toBe(false);
+        expect(scanner.repairs).toEqual([]);
+        expect(scanner.expired).toEqual([]);
+        await db.RemovePersistent(Store.Downloads, 'writing:' + downloadKey(item));
+        await scanner.Scan();
+        expect(await scanner.Inspect(item, false)).toBe('stored');
+        expect(await scanner.Inspect(other, false)).toBe('conflict');
+    });
+
+    it('does not grant overwrite permission by scanning an external directory', async () => {
+        const { item, scanner, root } = await mount();
+        await scanner.Scan();
+        expect(await scanner.Inspect(item, false)).toBe('stored');
+        const parent = await root.getDirectoryHandle() as unknown as FileSystemDirectoryHandle;
+        await expect(scanner.BeginExport(item, scanner.Path(item), parent)).rejects.toThrow('Unverified destination');
+    });
+
+    it('retries short SMB reads without invalidating completed downloads', async () => {
+        const { item, scanner, read, scheduler } = await mount();
+        await scanner.Scan();
+        await scheduler.MarkDownloaded(downloadKey(item), scanner.Path(item).join('/'));
+        const file = new Blob(['image']);
+        vi.spyOn(file, 'arrayBuffer').mockResolvedValue(new ArrayBuffer(2));
+        read.mockResolvedValue(file);
+        expect(await scanner.Inspect(item, true, false)).toBe('unverified');
+        expect(read).toHaveBeenCalledTimes(4);
+        expect(scheduler.IsDownloaded(downloadKey(item))).toBe(true);
+        expect(scanner.repairs).toEqual([]);
+    });
+
+    it('protects unowned files when the website lists two chapters with one title', async () => {
+        const { scanner, scheduler } = await mount();
+        const items = seriesWithTitles('legacy', ['特別更新', '特別更新']);
+        await scanner.Scan();
+        for (const entry of items) expect(await scanner.Inspect(entry, false)).toBe('conflict');
+        expect(scheduler.GetAllDownloaded()).toEqual([]);
+    });
+
+    it('reopens stale directory handles on a transient SMB error', async () => {
+        const { scanner, item, root, read, reopen } = await mount();
+        const changed = new DOMException('changed', 'InvalidStateError');
+        root.values.mockImplementationOnce(() => { throw changed; });
+        read.mockRejectedValueOnce(changed);
+        await scanner.Scan();
+        expect(root.values).toHaveBeenCalledTimes(2);
+        expect(await scanner.Inspect(item, false)).toBe('stored');
+        expect(reopen).toHaveBeenCalledWith(item.Title);
+        expect(read).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the completed status and forbids repair and cleanup when SMB cannot verify a file', async () => {
+        const { scanner, scheduler, item, read } = await mount();
+        await scanner.Scan();
+        await scheduler.MarkDownloaded(downloadKey(item), scanner.Path(item).join('/'));
+        read.mockRejectedValue(new DOMException('stale', 'InvalidStateError'));
+        expect(await scanner.Inspect(item, true, false)).toBe('unverified');
+        expect(read).toHaveBeenCalledTimes(4);
+        expect(scheduler.IsDownloaded(downloadKey(item))).toBe(true);
+        expect(scanner.repairs).toEqual([]);
+        expect(scanner.expired).toEqual([]);
+        expect(scanner.findings[0]).toContain('InvalidStateError');
+        expect(await scanner.RemoveRead(item)).toBe(false);
     });
 });
 
@@ -905,6 +1116,23 @@ describe('Download ALL series', () => {
         expect(manager.Policy.settings.paused).toBe(true);
     });
 
+    it.each([1, 2])('checks stored alternatives before admission with %i scan slots', async scans => {
+        const { manager } = await fixture();
+        manager.Policy.settings.scans = scans;
+        const { auto, bookmark, add, scanner } = scanFixture(manager, [chapter('1')]);
+        const other = otherChapter('other', '1');
+        const alternate = add(other);
+        manager.Policy.series[alternate.StorageKey] = { primary: bookmark.StorageKey };
+        const gate = Promise.withResolvers<void>();
+        alternate.Update.mockReturnValue(gate.promise);
+        scanner.Inspect.mockImplementation(item => item === other ? 'stored' : 'missing');
+        const pending = auto.Run('automatic');
+        await vi.waitFor(() => expect(scanner.Inspect).toHaveBeenCalledOnce());
+        expect(manager.Queue.Value).toHaveLength(0);
+        gate.resolve();
+        expect(await pending).toMatchObject({ checked: 2, accepted: 0, skipped: { stored: 1, duplicate: 1 } });
+    });
+
     it('alternates the ends of a descending list without changing it', () => {
         expect(pincerOrder([])).toEqual([]);
         expect(pincerOrder([1])).toEqual([1]);
@@ -1134,7 +1362,7 @@ describe('Download ALL series', () => {
         Object.defineProperty(item, 'Entries', { value: { Value: [{}, {}] } });
         await scanner.BeginExport(item);
         expect(await scanner.Inspect(item, false)).toBe('incomplete');
-        expect(load).toHaveBeenCalledExactlyOnceWith(Store.Downloads, 'writing:' + downloadKey(item));
+        expect(load.mock.calls).toEqual([[Store.Downloads, 'writing:' + downloadKey(item)], [Store.Downloads, 'owner:series/chapter 1']]);
         await scanner.Scan();
         expect(await scanner.Inspect(item, false)).toBe('incomplete');
         expect(scanner.repairs).toHaveLength(1);
@@ -1209,7 +1437,10 @@ describe('library backups', () => {
         await expect(backup.Restore()).rejects.toThrow('Invalid website preference');
         expect(bookmarks.Merge).not.toHaveBeenCalled();
         data.sites.site.parallel = 2;
+        manager.Policy.storagePause = 'Downloads paused: disk full';
         await backup.Restore();
+        expect(manager.Policy.settings.paused).toBe(true);
+        expect(manager.Policy.storagePause).toContain('disk full');
         expect(flags.LoadContainerFlags).toHaveBeenCalledWith(bookmark);
         expect(manager.Policy.series.series.page).toBe(7);
     });

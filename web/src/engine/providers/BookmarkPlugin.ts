@@ -6,6 +6,7 @@ import { ConvertToSerializedBookmark } from '../transformers/BookmarkConverter';
 import { Bookmark, MissingWebsite, type BookmarkSerialized } from './Bookmark';
 import { MissingInfoTracker } from '../trackers/IMediaInfoTracker';
 import { NotImplementedError } from '../Error';
+import { ItemflagManager } from '../ItemflagManager';
 
 export type BookmarkImportResult = {
     cancelled: boolean;
@@ -145,9 +146,12 @@ export class BookmarkPlugin extends MediaContainer<Bookmark> {
     public async Migrate(from: Bookmark, to: Bookmark) {
         if (from === to || to.IsOrphaned) throw new Error('Choose another available bookmark');
         if (from.InfoID && !to.InfoID) to.LinkTracker(from.Tracker, from.InfoID);
-        const oldFlags = await this.storage.LoadPersistent<unknown[]>(Store.Itemflags, from.StorageKey) ?? [];
-        const newFlags = await this.storage.LoadPersistent<unknown[]>(Store.Itemflags, to.StorageKey) ?? [];
-        await this.storage.SavePersistent([...newFlags, ...oldFlags], Store.Itemflags, to.StorageKey);
+        const flags = new ItemflagManager(this.storage);
+        if ((await flags.GetContainerItemsFlags(from))?.length) {
+            if (!from.IsOrphaned && !from.Entries.Value.length) await from.Update();
+            if (!to.Entries.Value.length) await to.Update();
+            await flags.MigrateFlags(from, to);
+        }
         await this.Remove(from);
     }
 

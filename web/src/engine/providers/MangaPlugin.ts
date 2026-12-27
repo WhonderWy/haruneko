@@ -10,6 +10,7 @@ import { retryOutput, withDestination } from '../exporters/VerifiedOutput';
 import { OutputTrace } from '../exporters/FilesystemLog';
 import { Observable } from '../Observable';
 import { chapterNumber, seriesKey } from '../DownloadPolicy';
+import { destinationKey } from '../DownloadScheduler';
 import { apiRow, type ChapterRow, readChapterRow, rowFromText } from '../ChapterIndicators';
 import { Tags, type Tag } from '../Tags';
 
@@ -275,7 +276,7 @@ export class Chapter extends StoreableMediaContainer<Page> {
         const path = parts.join('/');
         const base = traceRoot();
         const trace = parts.reduce((parent, name) => parent.Child(name), base);
-        await withDestination(path.toLowerCase(), async () => {
+        await withDestination(destinationKey(path), async () => {
             try {
                 const open = async () => {
                     let output = root;
@@ -292,7 +293,10 @@ export class Chapter extends StoreableMediaContainer<Page> {
                 };
                 const output = await open();
                 const registry = CreateChapterExportRegistry(this.Parent.Parent['storageController'], trace);
-                await retryOutput('begin export', () => scanner.BeginExport(this), trace);
+                await retryOutput('begin export', () => {
+                    if (root !== directory.Value) throw new Error('Media directory changed before export');
+                    return scanner.BeginExport(this, parts, output, format.startsWith('image/'));
+                }, trace);
                 await registry[format].Export(resources, output, this.Title, title, {
                     Number: chapterNumber(this.Title)?.toString(),
                     Volume: /\bvol(?:ume)?\.?\s*(\d+)/i.exec(this.Title)?.[1],

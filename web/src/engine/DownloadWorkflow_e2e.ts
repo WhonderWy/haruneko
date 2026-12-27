@@ -121,6 +121,62 @@ it('follows a local image download from Downloading to Completed without resizin
     expect(result.completed).toContain(written);
 });
 
+it('keeps identical titles separate and restores the completed path outside This session', { timeout: 20_000 }, async () => {
+    const fixture = new FrontendFixture();
+    await fixture.Reset('classic', '#tasksstatus');
+    const page = await fixture.GetPage();
+    const folder = await page.evaluate(() => crypto.randomUUID());
+    try {
+        const conflict = await page.evaluate(async id => {
+            const app = window.HakuNeko;
+            const manager = app.DownloadManager;
+            const site = app.PluginController.WebsitePlugins.find(item => item.Identifier === 'magcomi') as MangaPlugin;
+            const series = site.CreateEntry(id, 'Series');
+            const settings = app.SettingsManager.OpenScope();
+            const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(id, { create: true });
+            settings.Get<Directory>('media-directory').Value = root;
+            settings.Get<Choice>('manga-export-format').Value = 'image/*';
+            const canvas = document.createElement('canvas');
+            const download = async (number: number) => {
+                const chapter = series.CreateEntry(`${number}`, '特別更新');
+                canvas.width = number * 50;
+                const image = await new Promise<Blob>(resolve => canvas.toBlob(resolve));
+                const items = [{ Link: `page-${number}`, Fetch: async () => image }];
+                Object.defineProperty(chapter, 'Entries', { value: { Value: items } });
+                chapter.Update = async () => {};
+                await manager.Enqueue(chapter);
+                while (manager.HasActive(site.Identifier)) await new Promise(requestAnimationFrame);
+                return manager.Queue.Value.find(task => task.Media === chapter);
+            };
+            const first = await download(1);
+            const second = await download(2);
+            const dir = await (await root.getDirectoryHandle('Series')).getDirectoryHandle('特別更新');
+            const bitmap = await createImageBitmap(await (await dir.getFileHandle('1.png')).getFile());
+            const width = bitmap.width;
+            bitmap.close();
+            return { first: first.Status.Value, second: second.Status.Value, error: second.Errors.Value[0]?.message, width };
+        }, folder);
+        expect(conflict).toMatchObject({ first: 'completed', second: 'failed', width: 50 });
+        expect(conflict.error).toContain('Destination conflict');
+        await page.reload();
+        await page.waitForSelector('#tasksstatus');
+        await page.evaluate(() => document.querySelector<HTMLElement>('#tasksstatus').click());
+        await page.waitForSelector('#queue-completed');
+        await page.click('#queue-completed');
+        await page.waitForSelector('.destination code');
+        expect(await page.$eval('.destination code', el => el.textContent)).toBe('Series/特別更新');
+        await page.click('#queue-session');
+        await page.waitForSelector('.vpanel .empty');
+        expect(await page.$('.destination')).toBeNull();
+    } finally {
+        await page.evaluate(async id => {
+            const manager = window.HakuNeko.DownloadManager;
+            await manager.Dequeue(...manager.Queue.Value.filter(task => task.Media.Parent.Identifier === id));
+            await (await navigator.storage.getDirectory()).removeEntry(id, { recursive: true });
+        }, folder);
+    }
+});
+
 it('downloads two bookmarked series to local storage, verifies them and skips both on repeat', { timeout: 20_000 }, async () => {
     // Other suites may leave the shared Electron window in Fluent or with bookmarks.
     const fixture = new FrontendFixture();

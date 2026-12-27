@@ -22,6 +22,7 @@ export class DownloadTask {
 
     public Saving = false;
     public CompletedAt?: number;
+    public Restored = false;
     public Destination?: DownloadDestination;
     public readonly WaitingToSave = new Observable(false);
     public Manual = false;
@@ -36,11 +37,20 @@ export class DownloadTask {
         if (this.status.Value === Status.Queued) this.status.Value = Status.Paused;
     }
 
+    public RestoreCompletion(time: number, destination: DownloadDestination) {
+        this.Restored = true;
+        this.CompletedAt = time;
+        this.Destination = destination;
+        this.progress.Value = 1;
+        this.status.Value = Status.Completed;
+    }
+
     public Resume() {
         if ([Status.Paused, Status.Failed, Status.Completed].includes(this.status.Value)) {
             this.errors.Value = [];
             this.Saving = false;
             this.CompletedAt = undefined;
+            this.Restored = false;
             this.Destination = undefined;
             this.status.Value = Status.Queued;
         }

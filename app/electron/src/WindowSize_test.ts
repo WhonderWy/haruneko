@@ -13,6 +13,7 @@ describe('defaultWindowSize', () => {
     });
 
     it('clamps to small work areas', () => {
+        expect(defaultWindowSize({ width: 512, height: 400 })).toEqual({ width: 512, height: 400 });
         expect(defaultWindowSize({ width: 800, height: 600 })).toEqual({ width: 784, height: 584 });
         expect(defaultWindowSize({ width: 700, height: 500 })).toEqual({ width: 684, height: 484 });
     });
@@ -39,6 +40,13 @@ describe('isRestorableBounds', () => {
 });
 
 describe('resolveWindowOptions', () => {
+    it('restores a secondary display with a negative origin only while connected', () => {
+        const primary = { width: 1920, height: 1080 };
+        const secondary = { x: -1600, y: 30, width: 1600, height: 900 };
+        const saved = { x: -1500, y: 40, width: 1280, height: 800 };
+        expect(resolveWindowOptions(saved, primary, [secondary])).toMatchObject({ ...saved, centered: false });
+        expect(resolveWindowOptions(saved, primary).centered).toBe(true);
+    });
     it('restores valid saved bounds', () => {
         const saved = { x: 10, y: 20, width: 1400, height: 900, maximized: false };
         expect(resolveWindowOptions(saved, { width: 2560, height: 1440 })).toEqual({ ...saved, centered: false });

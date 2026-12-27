@@ -69,13 +69,13 @@ async function LoadWindowState(): Promise<unknown> {
 }
 
 function SaveWindowState(win: ApplicationWindow) {
-    const bounds: WindowBounds = { ...win.getBounds(), maximized: win.isMaximized() };
+    const bounds: WindowBounds = { ...win.getNormalBounds(), maximized: win.isMaximized() };
     void fs.writeFile(path.join(app.getPath('userData'), WindowStateFile), JSON.stringify(bounds)).catch(console.warn);
 }
 
 async function CreateApplicationWindow(): Promise<ApplicationWindow> {
-    const { width, height } = screen.getPrimaryDisplay().workAreaSize;
-    const options = resolveWindowOptions(await LoadWindowState(), { width, height });
+    const options = resolveWindowOptions(await LoadWindowState(), screen.getPrimaryDisplay().workArea,
+        screen.getAllDisplays().map(display => display.workArea));
     const win = new ApplicationWindow({
         show: false,
         width: options.width,
@@ -83,8 +83,8 @@ async function CreateApplicationWindow(): Promise<ApplicationWindow> {
         x: options.centered ? undefined : options.x,
         y: options.centered ? undefined : options.y,
         center: options.centered,
-        minWidth: 640,
-        minHeight: 480,
+        minWidth: Math.min(640, options.width),
+        minHeight: Math.min(480, options.height),
         frame: false,
         transparent: true,
         //icon: path.join(process.env.VITE_PUBLIC, 'electron-vite.svg'),
@@ -109,7 +109,10 @@ async function CreateApplicationWindow(): Promise<ApplicationWindow> {
     win.on('move', scheduleSave);
     win.on('maximize', scheduleSave);
     win.on('unmaximize', scheduleSave);
-    win.on('close', () => SaveWindowState(win));
+    win.on('close', () => {
+        clearTimeout(saveTimer);
+        SaveWindowState(win);
+    });
     if (options.maximized) win.maximize();
 
     win.setMenuBarVisibility(false);

@@ -1,8 +1,8 @@
-import { verifyArchive } from './exporters/VerifiedOutput';
+import { retryOutput, verifyArchive, withDestination } from './exporters/VerifiedOutput';
 import { Store, SanitizeFileName, type StorageController } from './StorageController';
 import type { SettingsManager, Directory, Check, Choice } from './SettingsManager';
 import { Key } from './SettingsGlobal';
-import type { DownloadScheduler } from './DownloadScheduler';
+import { destinationKey, type DownloadScheduler } from './DownloadScheduler';
 import { downloadKey } from './DownloadManager';
 import { chapterNumber, Day, seriesKey, type DownloadPolicy } from './DownloadPolicy';
 import { validateImage } from './DownloadPages';
@@ -13,7 +13,8 @@ type RecordEntry = {
     path: string; handle: FileSystemFileHandle | FileSystemDirectoryHandle;
     count: number; size?: number; modified?: number; retained?: boolean;
 };
-type Result = 'missing' | 'incomplete' | 'stored' | 'moved' | 'removed';
+type Result = 'missing' | 'incomplete' | 'stored' | 'moved' | 'removed' | 'unverified' | 'conflict';
+type Owner = { key: string; root?: FileSystemDirectoryHandle };
 const image = /\.(?:png|jpe?g|gif|webp|avif|bmp|bin)$/i;
 
 export class DownloadDirectoryScanner {
@@ -21,6 +22,10 @@ export class DownloadDirectoryScanner {
     private keys?: Set<string>;
     private fingerprints = new Map<string, string>();
     private scanned = false;
+    private ambiguous = new WeakMap<readonly Chapter[], Set<string>>();
+    private readonly unsafe = new Set<string>();
+    private indexing?: Map<string, RecordEntry['handle']>;
+    private indexedRoot?: FileSystemDirectoryHandle;
     public readonly findings: string[] = [];
     public readonly repairs: Chapter[] = [];
     public readonly expired: Chapter[] = [];
@@ -46,25 +51,38 @@ export class DownloadDirectoryScanner {
     }
 
     async Scan() {
-        await this.Directory.EnsureAccess();
         this.scanned = false;
-        this.paths.clear();
+        this.unsafe.clear();
+        this.ambiguous = new WeakMap();
         this.fingerprints.clear();
         this.findings.length = this.repairs.length = this.expired.length = 0;
+        await retryOutput('access media directory', () => this.Directory.EnsureAccess());
         // Index actual output names. Never infer website identifiers by splitting a filename.
         const depth = this.settings.OpenScope().Get<Check>(Key.UseWebsiteSubDirectory).Value ? 3 : 2;
-        const walk = async (directory: FileSystemDirectoryHandle, segments: string[]) => {
-            for await (const entry of directory.values()) {
-                const path = [...segments, entry.name];
-                if (path.length === depth) this.paths.set(path.join('/'), entry);
-                else if (entry.kind === 'directory') await walk(entry, path);
-            }
-        };
-        await walk(this.Directory.Value, []);
-        // A new library can have thousands of missing chapters. Avoid opening IndexedDB
-        // for each absent record, and keep the index current as active jobs finish.
-        if (this.storage.ListPersistentKeys) this.keys = new Set(await this.storage.ListPersistentKeys(Store.Downloads));
-        this.scanned = true;
+        const root = this.Directory.Value;
+        this.indexing = new Map();
+        try {
+            const paths = await retryOutput('enumerate media directory', async () => {
+                const index = new Map<string, RecordEntry['handle']>();
+                const walk = async (directory: FileSystemDirectoryHandle, segments: string[]) => {
+                    for await (const entry of directory.values()) {
+                        const path = [...segments, entry.name];
+                        if (path.length === depth) index.set(path.join('/'), entry);
+                        else if (entry.kind === 'directory') await walk(entry, path);
+                    }
+                };
+                await walk(root, []);
+                return index;
+            });
+            if (this.storage.ListPersistentKeys) this.keys = new Set(await this.storage.ListPersistentKeys(Store.Downloads));
+            if (root !== this.Directory.Value) throw new Error('Media directory changed during scan');
+            for (const [path, handle] of this.indexing) paths.set(path, handle);
+            this.paths = paths;
+            this.indexedRoot = root;
+            this.scanned = true;
+        } finally {
+            this.indexing = undefined;
+        }
     }
 
     get IsScanned() { return this.scanned; }
@@ -72,8 +90,58 @@ export class DownloadDirectoryScanner {
     get isScanned() { return this.IsScanned; }
     public readonly scan = this.Scan;
 
-    async BeginExport(chapter: Chapter) {
-        const key = 'writing:' + downloadKey(chapter);
+    private async Owner(path: string) {
+        const owner = await this.Load<Owner>('owner:' + destinationKey(path));
+        if (owner) {
+            if (!owner.root || owner.root === this.Directory.Value || await owner.root.isSameEntry(this.Directory.Value)) return { key: owner.key, claimed: true };
+            return undefined;
+        }
+        const previous = this.scheduler.Owners(path);
+        if (previous?.size) return { key: previous.size === 1 ? previous.values().next().value : null, claimed: false };
+        return undefined;
+    }
+
+    private Ambiguous(chapter: Chapter, path: string) {
+        const entries = chapter.Parent.Entries.Value;
+        let duplicates = this.ambiguous.get(entries);
+        if (!duplicates) {
+            duplicates = new Set();
+            const seen = new Map<string, string>();
+            for (const item of entries) {
+                const id = destinationKey(this.Path(item).join('/'));
+                if (seen.has(id) && seen.get(id) !== item.Identifier) duplicates.add(id);
+                seen.set(id, item.Identifier);
+            }
+            this.ambiguous.set(entries, duplicates);
+        }
+        return duplicates.has(destinationKey(path));
+    }
+
+    // Called under withDestination. Persist ownership before creating files,
+    // so an interrupted export cannot be resumed by a different chapter.
+    async BeginExport(chapter: Chapter, parts = this.Path(chapter), parent?: FileSystemDirectoryHandle, images = true) {
+        const path = parts.join('/');
+        const id = downloadKey(chapter);
+        const owner = await this.Owner(path);
+        if (owner && owner.key !== id) throw new Error(`Destination conflict: ${path}`);
+        // A scan can recognize an existing output by name. Only a local
+        // export claim or matching recorded handle authorizes overwriting it.
+        if (parent && !owner?.claimed) {
+            const name = parts.at(-1);
+            const existing = await (images ? parent.getDirectoryHandle(name) : parent.getFileHandle(name)).catch(error => {
+                if (error?.name !== 'NotFoundError') throw error;
+                return undefined;
+            });
+            if (existing) {
+                const record = await this.Load<RecordEntry>('output:' + id);
+                if (!record?.handle || !await existing.isSameEntry(record.handle)) throw new Error(`Unverified destination already exists: ${path}`);
+            }
+        }
+        const claim = 'owner:' + destinationKey(path);
+        const root = this.Directory.Value;
+        await this.storage.SavePersistent({ key: id, root: typeof root.isSameEntry === 'function' ? root : undefined }, Store.Downloads, claim);
+        this.keys?.add(claim);
+        const key = 'writing:' + id;
         await this.storage.SavePersistent(chapter.Entries.Value.length, Store.Downloads, key);
         this.keys?.add(key);
     }
@@ -85,7 +153,10 @@ export class DownloadDirectoryScanner {
         const path = parts.join('/');
         const file = handle.kind === 'file' ? await handle.getFile() : undefined;
         const record: RecordEntry = { handle, path, count: chapter.Entries.Value.length, size: file?.size, modified: file?.lastModified };
-        this.paths.set(path, handle);
+        if (!chapter.OutputRoot || chapter.OutputRoot === this.Directory.Value) {
+            this.paths.set(path, handle);
+            this.indexing?.set(path, handle);
+        }
         const key = downloadKey(chapter);
         await this.storage.SavePersistent(record, Store.Downloads, 'output:' + key);
         this.keys?.add('output:' + key);
@@ -100,14 +171,34 @@ export class DownloadDirectoryScanner {
         return this.storage.LoadPersistent<T>(Store.Downloads, key);
     }
 
-    private async Valid(handle: RecordEntry['handle'], count: number, deep: boolean) {
+    private async ReadFile(file: File) {
+        const bytes = await file.arrayBuffer();
+        if (bytes.byteLength !== file.size) throw new DOMException('Short filesystem read', 'NotReadableError');
+        return bytes;
+    }
+
+    private async Valid(handle: RecordEntry['handle'], count: number, deep: boolean, fingerprintPath?: string) {
         if (handle.kind === 'file') {
             const file = await handle.getFile();
             if (!file.size) return false;
-            if (deep && /\.pdf$/i.test(handle.name)) {
-                return await file.slice(0, 5).text() === '%PDF-' && (await file.slice(-1024).text()).includes('%%EOF');
+            if (deep) {
+                // Read the remote bytes first. Only a validation failure on
+                // the resulting local copy is evidence of corruption.
+                const bytes = await this.ReadFile(file);
+                const blob = new Blob([bytes]);
+                if (/\.pdf$/i.test(handle.name)) {
+                    if (await blob.slice(0, 5).text() !== '%PDF-' || !(await blob.slice(-1024).text()).includes('%%EOF')) return false;
+                } else {
+                    try { await verifyArchive(blob, count, true); }
+                    catch { return false; }
+                }
+                if (fingerprintPath) {
+                    const fingerprint = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).join('.');
+                    const first = this.fingerprints.get(fingerprint);
+                    if (first && first !== fingerprintPath) this.findings.push(`Identical archives: ${first} and ${fingerprintPath}`);
+                    else this.fingerprints.set(fingerprint, fingerprintPath);
+                }
             }
-            if (deep) await verifyArchive(file, count, true);
             return true;
         }
         let total = 0;
@@ -115,13 +206,29 @@ export class DownloadDirectoryScanner {
             if (entry.kind !== 'file' || !image.test(entry.name)) continue;
             const file = await entry.getFile();
             if (!file.size) return false;
-            if (deep) await validateImage(file);
+            if (deep) {
+                const bytes = await this.ReadFile(file);
+                try { await validateImage(new Blob([bytes], { type: file.type })); }
+                catch { return false; }
+            }
             total++;
         }
         return total > 0 && (!count || total === count);
     }
 
     async Inspect(chapter: Chapter, deep: boolean, allowFetch = true): Promise<Result> {
+        const path = this.Path(chapter).join('/');
+        try {
+            if (!this.scanned || this.indexedRoot !== this.Directory.Value) throw new Error('Media directory needs a new scan');
+            return await withDestination(destinationKey(path), () => this.InspectOutput(chapter, deep, allowFetch));
+        } catch (error) {
+            this.unsafe.add(downloadKey(chapter));
+            this.findings.push(`Unverified: ${path} · ${error}`);
+            return 'unverified';
+        }
+    }
+
+    private async InspectOutput(chapter: Chapter, deep: boolean, allowFetch: boolean): Promise<Result> {
         const key = downloadKey(chapter);
         const [record, interrupted, damaged] = await Promise.all([
             this.Load<RecordEntry>('output:' + key),
@@ -129,14 +236,20 @@ export class DownloadDirectoryScanner {
             this.Load<string>('damaged:' + key)
         ]);
         const expected = this.Path(chapter).join('/');
+        const owner = await retryOutput('check destination ownership', () => this.Owner(expected));
+        if (owner && owner.key !== key || !owner?.claimed && this.Ambiguous(chapter, expected)) {
+            this.unsafe.add(key);
+            this.findings.push(`Destination conflict: ${expected} · ${key}`);
+            return 'conflict';
+        }
         let path = expected;
         let handle = this.paths.get(path);
         if (!handle && record?.retained) return 'removed';
         if (!handle && record?.handle) {
-            const moved = await this.Directory.Value.resolve(record.handle).catch(error => {
+            const moved = await retryOutput('resolve existing download', () => this.Directory.Value.resolve(record.handle).catch(error => {
                 if (error?.name !== 'NotFoundError') throw error;
                 return null;
-            });
+            }));
             if (moved) {
                 path = moved.join('/');
                 handle = record.handle;
@@ -153,24 +266,20 @@ export class DownloadDirectoryScanner {
                     this.findings.push(`Could not confirm original page count: ${path}`);
                 }
             }
-            let valid = false;
-            try {
-                valid = !interrupted && await this.Valid(handle, expectedCount, deep || damaged === path);
-            } catch (error) {
-                if (error?.name === 'NotAllowedError') throw error;
-                this.findings.push(`${path}: ${error}`);
-            }
+            const valid = !interrupted && await retryOutput(`inspect ${path}`, async attempt => {
+                if (attempt > 1) {
+                    const parts = path.split('/');
+                    const name = parts.pop();
+                    let parent = this.Directory.Value;
+                    for (const folder of parts) parent = await parent.getDirectoryHandle(folder);
+                    handle = handle.kind === 'file' ? await parent.getFileHandle(name) : await parent.getDirectoryHandle(name);
+                }
+                return this.Valid(handle, expectedCount, deep || damaged === path, deep ? path : undefined);
+            });
             if (valid) {
                 if (damaged) {
                     await this.storage.RemovePersistent(Store.Downloads, 'damaged:' + key);
                     this.keys?.delete('damaged:' + key);
-                }
-                if (deep && handle.kind === 'file') {
-                    const bytes = await (await handle.getFile()).arrayBuffer();
-                    const fingerprint = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).join('.');
-                    const first = this.fingerprints.get(fingerprint);
-                    if (first && first !== path) this.findings.push(`Identical archives: ${first} and ${path}`);
-                    else this.fingerprints.set(fingerprint, path);
                 }
                 if (!this.scheduler.isDownloaded(key)) this.scheduler.markDownloaded(key, path);
                 if (path !== expected) this.findings.push(`Moved: ${expected} → ${path}`);
@@ -194,10 +303,19 @@ export class DownloadDirectoryScanner {
     }
 
     async RemoveRead(chapter: Chapter) {
+        if (!this.scanned || this.indexedRoot !== this.Directory.Value || this.unsafe.has(downloadKey(chapter)) || !this.expired.includes(chapter)) return false;
+        const path = this.Path(chapter).join('/');
+        return withDestination(destinationKey(path), async () => {
+            if ((await this.Owner(path))?.key !== downloadKey(chapter)) return false;
+            return this.RemoveVerified(chapter, path);
+        });
+    }
+
+    private async RemoveVerified(chapter: Chapter, path: string) {
         // Only remove the exact, unchanged file this installation created. Never recursively delete folders.
         const key = 'output:' + downloadKey(chapter);
         const record = await this.storage.LoadPersistent<RecordEntry>(Store.Downloads, key);
-        if (record?.handle.kind !== 'file' || record.retained || !this.policy.settings.retentionDays) return false;
+        if (record?.handle.kind !== 'file' || record.path !== path || record.retained || !this.policy.settings.retentionDays) return false;
         const file = await record.handle.getFile();
         const parts = await this.Directory.Value.resolve(record.handle);
         if (parts?.join('/') !== record.path || file.lastModified !== record.modified || file.size !== record.size

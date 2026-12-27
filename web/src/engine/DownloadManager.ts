@@ -160,7 +160,7 @@ export class DownloadManager {
         for (const entry of this.scheduler.GetAllScheduled()) {
             if (entry.status === 'failed') this.scheduler.ClearSchedule(entry.key);
         }
-        this.Policy.history = this.Policy.history.filter(item => item.result === 'completed');
+        this.Policy.ReplaceHistory(this.Policy.history.filter(item => item.result === 'completed'));
         await this.Policy.Save();
     }
 
@@ -229,6 +229,16 @@ export class DownloadManager {
             restored.push(task);
         }
         if (this.missing.length) this.Policy.warning = `${this.missing.length} tasks require missing websites.`;
+        const pending = new Set(restored.map(task => downloadKey(task.Media)));
+        for (const entry of this.scheduler?.Completions() ?? []) {
+            const plugin = plugins.WebsitePlugins.find(site => site.Identifier === entry.site);
+            if (!(plugin instanceof MangaPlugin)) continue;
+            const chapter = plugin.CreateEntry(entry.series, entry.title).CreateEntry(entry.id, entry.chapter);
+            if (pending.has(downloadKey(chapter))) continue;
+            const task = this.Create(chapter, false);
+            task.RestoreCompletion(entry.time, entry.destination);
+            restored.push(task);
+        }
         this.queue.Value = restored;
         this.Process();
     }
@@ -448,6 +458,8 @@ export class DownloadManager {
             task.Abort();
         }
         await this.SaveQueue();
+        await Promise.all(tasks.filter(task => task.Status.Value === Status.Completed)
+            .map(task => this.scheduler?.ForgetCompletion(downloadKey(task.Media))));
         for (const task of cleanup) {
             try { await task.Pages.Clear(); }
             catch (error) {
@@ -520,6 +532,7 @@ export class DownloadManager {
     private PauseStorage(error: Error) {
         this.Policy.settings.paused = true;
         this.Policy.storagePause = this.Policy.warning = `Downloads paused: ${error.message}`;
+        void this.Policy.Save();
         for (const task of this.active) task.Pause();
     }
 
@@ -572,7 +585,7 @@ export class DownloadManager {
     public Process() {
         this.scan?.wake();
         this.StartWrites();
-        while (!this.Policy.settings.paused && this.active.size - this.writers < this.Policy.settings.parallel) {
+        while (!this.Policy.settings.paused && !this.Policy.storagePause && this.active.size - this.writers < this.Policy.settings.parallel) {
             const task = this.NextDownload();
             if (!task || this.proxy && this.proxy.Status.Value.state !== 'ready' || globalThis.navigator?.onLine === false) {
                 if (!this.waiting && this.queue.Value.some(item => item.Status.Value === Status.Queued)) {
@@ -632,7 +645,10 @@ export class DownloadManager {
                     try { path = await this.AfterDownload(task.Media); }
                     catch (error) { this.Policy.warning = `Post-download action failed: ${error}`; }
                 }
-                this.scheduler?.MarkDownloaded(key, path);
+                await this.scheduler?.MarkDownloaded(key, path, this.queue.Value.includes(task) && task.Destination ? {
+                    site, series: task.Media.Parent.Identifier, title: info.series, id: task.Media.Identifier,
+                    chapter: info.chapter, time: task.CompletedAt, destination: task.Destination
+                } : undefined);
                 await this.ClearDownloadFailure(task);
                 await this.Policy.Log({ ...info, result: 'completed' });
             } else if (task.Status.Value === Status.Failed) {

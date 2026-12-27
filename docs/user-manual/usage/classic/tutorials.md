@@ -13,16 +13,24 @@ cooldowns, suspended sources and suspended series are skipped. **Stop scan** lea
 Open **Downloads → Failures** and expand **Last Download ALL** to see separate series and chapter totals.
 Choose a skip or failure reason to see the affected entries. Skipped chapters that cannot be
 downloaded (paid, login required, region restricted, unreleased, removed, or matched by a
-website indicator) are recorded in History with their page URL; use **View log** to jump to the
+website indicator) are recorded in **Logs → History** with their page URL; use **View log** to jump to the
 entry. Skips never count toward website suspension. **Check for updates** sits separately in the
 Downloads header: it refreshes chapter lists only and queues nothing.
 
-Open **Downloads** at the bottom of the window. In **Queue**, expand a series to pause, retry,
+Open **Downloads** at the bottom of the window. In **Queue → All**, expand a series to pause, retry,
 remove or move a chapter to the front. Large lists have **Previous** and **Next** controls.
 Pausing keeps finished pages. Removing a job discards its temporary pages.
 After a restart HaruNeko restores unfinished jobs and reuses saved pages when the page URLs and
 order match. If a website rotates its URLs, the chapter starts again. A single explicit retry
 can bypass a cooldown or batch suspension; rate limits and pause controls still apply.
+
+**Downloading** shows active chapters, including those waiting for a save slot. **Scanning**
+shows the website, series and progress for each active scan. **Completed** keeps the most recent
+successful export of each chapter across restarts. **This session** lists only chapters completed
+since startup. Delete a completed row to remove it from the list; the files stay on disk.
+Use **Copy path** to copy the saved destination. **Open folder** opens an image directory or
+the folder containing an archive. An unverified desktop path is displayed relative to the media
+directory and can still be copied.
 
 ## Check chapter access and adjust website rules
 
@@ -55,7 +63,7 @@ is shown only in the detail view and is not saved.
 
 ## Schedule checks and downloads
 
-Under **Downloads → Settings & History → Schedule and limits**, enable automatic checks. Leave automatic downloading
+Under **Downloads → Settings**, enable automatic checks. Leave automatic downloading
 off to check without saving chapters. Automatic downloads consider only unviewed chapters.
 The app checks for overdue series at startup, on resume or reconnect, and hourly while online
 within the configured local-time window. Equal start and end hours allow all day; a window can cross midnight.
@@ -63,7 +71,14 @@ On desktops with a system tray, start the app with `HARUNEKO_TRAY=1` to keep it 
 you close the window. Use **Show HaruNeko** or **Quit** in the tray menu. A fully exited app
 needs an external scheduler to start it again.
 
-In **Library → Series, sources and library**, choose a bookmark to set its interval:
+Set **Concurrent scans**, **Concurrent downloads** and **Concurrent filesystem writes** separately.
+Each limit ranges from 1 to 8. With five scans and five downloads, up to ten websites can be
+active. Idle slots stay with their own queue. A website finishes active downloads before its
+scan starts. Other websites can keep downloading. Manual downloads go to the front of the
+pending queue. Manual downloads and **Download ALL series** resume a user-paused queue.
+After a storage safety pause, correct the storage problem and explicitly resume downloads.
+
+In **Library → Series & sources**, choose a bookmark to set its interval:
 
 - **Adaptive** starts with daily checks. An observed gap of at least 20 days between releases
   switches checks to every five days. After 90 days without changes, checks run every 14 days;
@@ -80,7 +95,7 @@ A successful refresh resets this delay. **Check for updates** can check sooner, 
 
 Open **Downloads → Failures → Chapter failures** to see the reason, qualifying failure count and next retry time or
 condition. Filter by **Unavailable** or **Needs review**, or use **Retry** for an individual chapter.
-The defaults under **Schedule and limits** work as follows:
+The defaults under **Settings** work as follows:
 
 - Chapter retries wait 7, 14, then 28 days. Five qualifying failed attempts put the chapter
   in **Needs review**. Three consecutive HTTP 404 attempts mark it **Unavailable**.
@@ -119,6 +134,11 @@ and enter the absolute path of the selected folder. A different folder will fail
 Without a verified path, opening the folder and running a post command are unavailable, and
 the free-space check shows browser quota instead of disk space.
 
+For SMB shares, start with **Concurrent filesystem writes** set to 1. Each writer prepares
+up to four images at a time and commits one file at a time. Open **Logs → Filesystem** for
+the last 2,000 operations in this session. Filter by path or severity, copy a path or export
+matching entries as JSON. These logs include paths and error details; review before sharing.
+
 To run a trusted local program after a download, set the `HARUNEKO_POST_DOWNLOAD` environment
 variable before starting the app and enter the same absolute executable path in **Post Command**.
 The program receives the output path as its sole argument. Shell expressions are unsupported.
@@ -127,22 +147,34 @@ The program receives the output path as its sole argument. Shell expressions are
 
 **Verify library** refreshes bookmarked chapter lists and inspects matching downloads. It checks
 image decoding, ZIP integrity and page counts where known. PDF checks cover the header and end marker.
-Review findings under **Series, sources and library**. **Repair missing or incomplete** queues
+Review findings under **Library → Findings**. **Repair missing or incomplete** queues
 previously stored chapters that are missing or damaged. Numbering gaps and duplicate reports
 are advisory. Enter comma-separated chapter numbers to ignore expected gaps.
 
 To combine sources, bookmark each translation, choose an alternative and select its preferred
-source. The preferred series is checked first. Numbered chapters are compared using the chapter number
-plus the configured offset. Folder aliases apply to future downloads. Existing files are not moved.
-To replace a bookmark, select the replacement and use **Migrate bookmark**. Reading flags match by
-chapter ID or title, so unrelated naming conventions may need manual adjustment.
+source. The scheduler checks the linked sources for saved copies before queuing the preferred
+eligible source. It compares chapter numbers (including Japanese labels such as `第12話` and
+`第12回`) with the configured offset. In **Series & sources**, **Folder alias** overrides the
+series directory for future exports from that bookmark. Clearing it restores the original series
+name. Existing files stay in place.
+
+**Destination conflict** means different chapters would use the same path. Check the chapter
+IDs and existing files before choosing a different destination. HaruNeko does not append
+suffixes to resolve conflicts. **Unverified** means inspection could not confirm the contents.
+Check the network drive and run **Verify library** again. Unverified entries are excluded
+from repair and cleanup.
+
+To replace a bookmark, select the replacement and use **Migrate bookmark**. Only unique,
+matching chapter titles transfer reading flags between sources. Check ambiguous entries manually.
 
 The image viewer records reading position and offers **Resume page**. To reclaim space, choose a
 retention period, verify the library and confirm **Clean up read archives**. Only viewed,
 unchanged archive or PDF files created by this installation and older than the limit qualify.
-Image directories and externally added files are excluded. Zero days disables cleanup.
+Cleanup requires an exact local chapter ID. Legacy, imported and migrated marks alone cannot
+authorize deletion. Image directories and externally added files are excluded. Zero days disables cleanup.
 
-**History, diagnostics and backup** includes a searchable record of the latest 1,000 events.
+**Logs → History** includes a searchable record of the latest 1,000 events.
+Use **Settings** to export diagnostics or back up and restore the library.
 Backup files contain bookmarks, reading progress, portable preferences and history. They exclude
 media files, temporary pages, folder permissions, executable settings and credentials.
 Restore merges bookmarks, accepts legacy bookmark lists and replaces backed-up preferences and history.
