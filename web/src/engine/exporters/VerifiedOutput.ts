@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { validateImage } from '../DownloadPages';
+import type { OutputTrace } from './FilesystemLog';
 
 const destinations = new Map<string, Promise<void>>();
 
@@ -38,17 +39,46 @@ async function matches(file: FileSystemFileHandle, blob: Blob) {
     return true;
 }
 
-export async function writeOutput(directory: FileSystemDirectoryHandle, name: string, blob: Blob) {
-    if (!blob.size) throw new Error('Empty output');
-    let uncertain = false;
+// Retry a single idempotent operation, never an entire chapter.
+export async function retryOutput<T>(label: string | (() => string), run: (attempt: number) => Promise<T>, trace?: OutputTrace, size?: number): Promise<T> {
     for (let attempt = 1; ; attempt++) {
-        let operation = 'getFileHandle';
+        try {
+            return await run(attempt);
+        } catch (error) {
+            const transient = ['InvalidStateError', 'NotReadableError', 'InvalidModificationError'].includes(error?.name)
+                || /state had changed since it was read from disk/i.test(error?.message);
+            const operation = typeof label === 'string' ? label : label();
+            if (!transient || attempt >= 4) {
+                trace?.Record('ERROR', operation, attempt, size, error);
+                throw new Error(`${operation} · attempt ${attempt} · ${error}`, { cause: error });
+            }
+            trace?.Record('RETRY', operation, attempt, size, error);
+            await new Promise(resolve => setTimeout(resolve, 150 * 2 ** (attempt - 1)));
+        }
+    }
+}
+
+export async function writeOutput(directory: FileSystemDirectoryHandle, name: string, blob: Blob, trace?: OutputTrace, reopen?: (attempt: number) => Promise<FileSystemDirectoryHandle>) {
+    let uncertain = false;
+    let operation: string;
+    await retryOutput(() => `${directory.name}/${name} · ${operation}`, async attempt => {
         let stream: FileSystemWritableFileStream;
         try {
+            operation = 'validate output';
+            if (!blob.size) throw new Error('Empty output');
+            trace?.Record('WRITE', 'getFileHandle', attempt, blob.size);
+            if (attempt > 1 && reopen) {
+                operation = 'reopen chapter directory';
+                directory = await reopen(attempt);
+            }
+            operation = 'getFileHandle';
             const file = await directory.getFileHandle(name, { create: true });
             if (uncertain) {
                 operation = 'verify after close';
-                if (await matches(file, blob)) return;
+                if (await matches(file, blob)) {
+                    trace?.Record('SAVED', operation, attempt, blob.size);
+                    return;
+                }
                 uncertain = false;
             }
             operation = 'createWritable';
@@ -58,15 +88,10 @@ export async function writeOutput(directory: FileSystemDirectoryHandle, name: st
             operation = 'close';
             uncertain = true;
             await stream.close();
-            return;
+            trace?.Record('SAVED', operation, attempt, blob.size);
         } catch (error) {
             await stream?.abort().catch(() => {});
-            const transient = ['InvalidStateError', 'NotReadableError', 'InvalidModificationError'].includes(error.name)
-                || /state had changed since it was read from disk/i.test(error.message);
-            if (!transient || attempt >= 4) {
-                throw new Error(`${directory.name}/${name} · ${operation} · attempt ${attempt} · ${error}`, { cause: error });
-            }
-            await new Promise(resolve => setTimeout(resolve, 150 * 2 ** (attempt - 1)));
+            throw error;
         }
-    }
+    }, trace, blob.size);
 }

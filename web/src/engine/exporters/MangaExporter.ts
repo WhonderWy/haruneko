@@ -1,4 +1,5 @@
 import { type StorageController } from '../StorageController';
+import type { OutputTrace } from './FilesystemLog';
 
 // See: https://developer.mozilla.org/en-US/docs/Web/Media/Formats/Image_types
 const mimeFileExtension = {
@@ -13,7 +14,7 @@ const mimeFileExtension = {
 
 export abstract class MangaExporter {
 
-    constructor(private readonly storageController: StorageController) {}
+    constructor(private readonly storageController: StorageController, protected readonly trace?: OutputTrace) {}
 
     protected async ReadTempImageData(file: string, index: number, digits: number): Promise<{ name: string, data: Blob }> {
         const data = await this.storageController.LoadTemporary<Blob>(file);

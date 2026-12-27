@@ -216,6 +216,6 @@ export class ElectronicPublicationExporter extends MangaExporter {
 
         const blob = await zip.generateAsync({ type: 'blob' });
         await verifyArchive(blob, sourceFileList.size);
-        await writeOutput(targetDirectory, SanitizeFileName(chapterTitle + '.epub'), blob);
+        await writeOutput(targetDirectory, SanitizeFileName(chapterTitle + '.epub'), blob, this.trace);
     }
 }

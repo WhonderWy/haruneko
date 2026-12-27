@@ -68,7 +68,7 @@ export type WebsitePolicy = {
 };
 export type HistoryItem = { time: number; site: string; series: string; chapter: string; result: string; detail?: string; url?: string };
 export const defaults = {
-    parallel: 1, writes: 1, kib: 0, reserve: 0, start: 0, end: 0, threshold: 3, recoveryHours: 24,
+    parallel: 1, scans: 1, writes: 1, kib: 0, reserve: 0, start: 0, end: 0, threshold: 3, recoveryHours: 24,
     paused: false, retentionDays: 0, unavailableAfter: 3, reviewAfter: 5
 };
 
@@ -94,6 +94,8 @@ export class DownloadPolicy {
         const data = await this.storage.LoadPersistent?.<Pick<DownloadPolicy, 'settings' | 'sites' | 'series' | 'history' | 'storagePause'>>(Store.Downloads, 'preferences');
         if (!data) return;
         Object.assign(this.settings, data.settings);
+        const scans = data.settings?.scans ?? this.settings.parallel;
+        this.settings.scans = Number.isInteger(scans) && scans >= 1 && scans <= 8 ? scans : defaults.scans;
         const { writes } = this.settings;
         if (!Number.isInteger(writes) || writes < 1 || writes > 8) this.settings.writes = defaults.writes;
         if (this.settings.paused) this.warning = this.storagePause = data.storagePause ?? '';
@@ -121,11 +123,6 @@ export class DownloadPolicy {
 
     Site(id: string) {
         return this.sites[id] ??= {};
-    }
-
-    Title(media: Series) {
-        const pref = this.series[seriesKey(media)];
-        return this.series[pref?.primary]?.alias || pref?.alias || media.Title;
     }
 
     Status(id: string, now = Date.now()) {

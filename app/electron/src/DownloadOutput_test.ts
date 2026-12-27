@@ -1,10 +1,26 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { downloadOutput, outputPath, verifyFolder } from '../../src/DownloadOutput';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { downloadOutput, outputFolder, outputPath, verifyFolder } from '../../src/DownloadOutput';
 
 afterEach(() => vi.unstubAllEnvs());
+
+it('opens image directories directly and uses the parent folder for archives', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'haruneko-open-'));
+    try {
+        const series = path.join(root, 'Series alias');
+        const chapter = path.join(series, '第1話');
+        await mkdir(chapter, { recursive: true });
+        await writeFile(path.join(series, '第2話.cbz'), 'archive');
+        expect(await outputFolder(root, ['Series alias', '第1話'])).toBe(await realpath(chapter));
+        expect(await outputFolder(root, ['Series alias', '第2話.cbz'])).toBe(await realpath(series));
+        await expect(outputFolder(root, ['missing'])).rejects.toThrow();
+        await expect(outputFolder(root, ['..'])).rejects.toThrow('Invalid download path');
+    } finally {
+        await rm(root, { recursive: true });
+    }
+});
 
 it('verifies only empty marker files in the selected desktop folder', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'haruneko-folder-'));

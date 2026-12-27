@@ -7,6 +7,7 @@ import { downloadKey } from './DownloadManager';
 import { chapterNumber, Day, seriesKey, type DownloadPolicy } from './DownloadPolicy';
 import { validateImage } from './DownloadPages';
 import type { Chapter } from './providers/MangaPlugin';
+import type { MediaContainer, MediaItem } from './providers/MediaPlugin';
 
 type RecordEntry = {
     path: string; handle: FileSystemFileHandle | FileSystemDirectoryHandle;
@@ -30,11 +31,17 @@ export class DownloadDirectoryScanner {
         return this.settings.OpenScope().Get<Directory>(Key.MediaDirectory);
     }
 
-    Path(chapter: Chapter) {
+    Path(chapter: MediaContainer<MediaItem>) {
         const scope = this.settings.OpenScope();
         const ext = { 'application/x-cbz': '.cbz', 'application/pdf': '.pdf', 'application/epub+zip': '.epub' }[scope.Get<Choice>(Key.MangaExportFormat).Value] ?? '';
-        const parts = [this.policy.Title(chapter.Parent), chapter.Title + ext];
-        if (scope.Get<Check>(Key.UseWebsiteSubDirectory).Value) parts.unshift(chapter.Parent.Parent.Title);
+        const parts = [chapter.Title + ext];
+        if (chapter.Parent) {
+            // Source links affect admission only. A folder override belongs
+            // to the selected series and never changes the scraper's title.
+            const alias = this.policy.series[seriesKey(chapter.Parent)]?.alias?.trim();
+            parts.unshift(alias || chapter.Parent.Title);
+        }
+        if (scope.Get<Check>(Key.UseWebsiteSubDirectory).Value && chapter.Parent?.Parent) parts.unshift(chapter.Parent.Parent.Title);
         return parts.map(SanitizeFileName);
     }
 

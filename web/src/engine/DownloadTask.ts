@@ -1,4 +1,4 @@
-import type { StoreableMediaContainer, MediaItem } from './providers/MediaPlugin';
+import type { DownloadDestination, StoreableMediaContainer, MediaItem } from './providers/MediaPlugin';
 import { Priority } from './taskpool/DeferredTask';
 import type { StorageController } from './StorageController';
 import type { ProxyManager } from './ProxyManager';
@@ -21,6 +21,8 @@ export class DownloadTask {
     public readonly Created = new Date();
 
     public Saving = false;
+    public CompletedAt?: number;
+    public Destination?: DownloadDestination;
     public readonly WaitingToSave = new Observable(false);
     public Manual = false;
     public Assessment?: Assessment;
@@ -38,6 +40,8 @@ export class DownloadTask {
         if ([Status.Paused, Status.Failed, Status.Completed].includes(this.status.Value)) {
             this.errors.Value = [];
             this.Saving = false;
+            this.CompletedAt = undefined;
+            this.Destination = undefined;
             this.status.Value = Status.Queued;
         }
     }
@@ -134,6 +138,10 @@ export class DownloadTask {
                 if (this.Pages && !paused && !this.errors.Value.length) await this.Pages.Clear();
             } catch (error) { console.warn('Page cleanup failed', error); }
             this.UpdateProgress(resourcemap.size);
+            if (!paused && !this.errors.Value.length) {
+                this.CompletedAt = Date.now();
+                this.Destination = this.Media.Destination;
+            }
             this.status.Value = paused ? Status.Paused : this.errors.Value.length > 0 ? Status.Failed : Status.Completed;
             this.Abort = this.DisabledAbort;
         }

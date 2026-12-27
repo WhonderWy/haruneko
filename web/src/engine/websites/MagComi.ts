@@ -19,4 +19,10 @@ export default class extends DecoratableMangaScraper {
     public override get Icon() {
         return icon;
     }
+
+    public override NormalizeSeriesTitle(title: string) {
+        // Legacy page titles: series - credits / episode | マグコミ.
+        // The episode belongs to the bookmark URL, not to every child.
+        return title.match(/^(.+?) - .+ \/ 第\d+話.*$/u)?.[1] ?? title;
+    }
 }

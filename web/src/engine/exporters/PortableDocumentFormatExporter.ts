@@ -59,6 +59,6 @@ export class PortableDocumentFormatExporter extends MangaExporter {
         await finished;
         const blob = new Blob(chunks, { type: 'application/pdf' });
         if (!(await blob.slice(-1024).text()).includes('%%EOF')) throw new Error('Incomplete PDF');
-        await writeOutput(targetDirectory, SanitizeFileName(chapterTitle + '.pdf'), blob);
+        await writeOutput(targetDirectory, SanitizeFileName(chapterTitle + '.pdf'), blob, this.trace);
     }
 }

@@ -15,10 +15,34 @@
     const manager = HakuNeko.DownloadManager;
     const policy = manager.Policy;
     const auto = HakuNeko.AutoDownloadScheduler;
-    const tabs = ['Queue', 'Websites', 'Failures', 'Library', 'Indicators', 'Settings & History'] as const;
+    const tabs = ['Queue', 'Websites', 'Failures', 'Library', 'Indicators', 'Settings', 'Logs'] as const;
     type Tab = typeof tabs[number];
-    let tab = $state<Tab>((tabs as readonly string[]).includes(UiState.downloadTab) ? UiState.downloadTab as Tab : 'Queue');
-    const sections = ['downloading', 'all', 'completed'] as const;
+    const initial = UiState.downloadTab === 'Settings & History'
+        ? UiState.downloadSubTabs['Settings & History'] === 'history' ? 'Logs' : 'Settings' : UiState.downloadTab;
+    let tab = $state<Tab>(tabs.find(name => name === initial) ?? 'Queue');
+    const sections = ['downloading', 'scanning', 'all', 'completed', 'session'] as const;
+    let sessionPage = $state(0);
+    let completedPage = $state(0);
+    const completedGroups = $derived.by(() => {
+        if (tab !== 'Queue' || queueSection !== 'completed') return [];
+        // Page across chapters so every visible series can start expanded
+        // without mounting the entire history of the queue.
+        let skip = completedPage * 50;
+        let remaining = 50;
+        const groups: { key: string; jobs: DownloadTask[] }[] = [];
+        for (const group of queue.completed) {
+            if (skip >= group.counts.completed) {
+                skip -= group.counts.completed;
+                continue;
+            }
+            const jobs = group.completed.slice(skip, skip + remaining);
+            groups.push({ key: group.key, jobs });
+            remaining -= jobs.length;
+            if (!remaining) break;
+            skip = 0;
+        }
+        return groups;
+    });
     let queueSection = $state(sections.find(name => name === UiState.downloadSubTabs.Queue) ?? 'downloading');
     function selectSection(name: typeof sections[number]) {
         queueSection = name;
@@ -47,7 +71,12 @@
     let pages = $state<Record<string, number>>({});
     const counts = $derived(queue.counts);
     let report = $state.raw(auto.Report.Value);
-    let warning = $state(policy.warning);
+    let warning = $state(policy.storagePause || policy.warning);
+    let expandedWarning = $state(false);
+    const notice = $derived(warning || report?.error || '');
+    const errorType = $derived(notice.match(/\b\w+Error\b/)?.[0]);
+    const summary = $derived(errorType && notice.includes(' · ') && !notice.startsWith('Downloads paused:')
+        ? `${notice.split(' · ', 1)[0]} · ${errorType}` : notice);
     let now = $state(Date.now());
     let revision = $state(policy.Changed.Value);
     const attention = $derived.by(() => {
@@ -76,7 +105,7 @@
         const refresh = () => {
             frame = undefined;
             revision = policy.Changed.Value;
-            warning = policy.warning;
+            warning = policy.storagePause || policy.warning;
             now = Date.now();
             failures = readFailures();
         };
@@ -122,13 +151,6 @@
 </script>
 
 <div id="downloadmanager">
-    <header>
-        <div class="statusline">
-            <progress aria-label="Chapters completed" max={queue.total || 1} value={counts.completed}></progress>
-            <span>{counts.downloading + counts.processing} active · {counts.queued} queued · {counts.paused} paused · {counts.completed} completed · {counts.failed} failed</span>
-        </div>
-        {#if warning}<p role="status">{warning}</p>{/if}
-    </header>
     <div role="tablist" aria-label="Downloads">
         {#each tabs as name, index}
             {@const badge = name === 'Websites' ? attention : name === 'Failures' ? failures.length : 0}
@@ -145,19 +167,11 @@
                     {#each sections as name, index}
                         <button role="tab" type="button" id="queue-{name}" aria-selected={queueSection === name}
                             tabindex={queueSection === name ? 0 : -1} onkeydown={event => navigateSection(event, index)}
-                            onclick={() => selectSection(name)}>{name[0].toUpperCase() + name.slice(1)}</button>
+                            onclick={() => selectSection(name)}>{name === 'session' ? 'This session' : name[0].toUpperCase() + name.slice(1)}</button>
                     {/each}
                 </div>
                 <div class="vpanel" role="tabpanel" aria-labelledby="queue-{queueSection}" tabindex="0">
                 {#if queueSection === 'downloading'}
-                    {#if report && !report.finished}
-                        <div class="scanstatus">
-                            <progress aria-label="Series checked" max={report.total || 1} value={report.checked + report.failed + report.skippedSeries}></progress>
-                            <span>{report.current}</span>
-                        </div>
-                    {:else if report?.finished}
-                        <p class="scanstatus">{report.error || `${report.cancelled ? 'Stopped · ' : ''}${report.checked}/${report.total} series checked · ${report.skippedSeries} skipped · ${report.failed} errors · ${report.found} candidates · ${report.accepted} queued`}</p>
-                    {/if}
                     {#each queue.active as job (job)}
                         <div data-download-key={downloadKey(job.Media)}>
                             <b>{job.Media.Parent.Title}</b>
@@ -166,20 +180,42 @@
                     {:else}
                         <p class="empty">Nothing downloading.</p>
                     {/each}
+                {:else if queueSection === 'scanning'}
+                    {#each report?.active ?? [] as scan (scan.site)}
+                        <div class="scanrow">
+                            <b>{scan.website || scan.site} · {scan.series}</b>
+                            <div class="statusline">
+                                {#if scan.total}
+                                    <progress aria-label={scan.series} max={scan.total} value={scan.inspected}></progress>
+                                    <span>{scan.inspected}/{scan.total}</span>
+                                {:else}
+                                    <progress aria-label={scan.series}></progress>
+                                {/if}
+                                <span>{scan.stage} · {scan.found} found · {scan.queued} queued</span>
+                            </div>
+                        </div>
+                    {:else}
+                        <p class="empty">{report && !report.finished ? report.current : 'Nothing scanning.'}</p>
+                    {/each}
+                {:else if queueSection === 'session'}
+                    <DownloadPages count={queue.session.length} bind:page={sessionPage} label="This session" />
+                    {#each queue.session.slice(sessionPage * 50, (sessionPage + 1) * 50) as job (job)}
+                        <b>{new Date(job.CompletedAt).toLocaleTimeString()} · {job.Media.Parent.Parent.Title} · {job.Media.Parent.Title}</b>
+                        <DownloadManagerTask {job} bind:taskerror />
+                    {:else}
+                        <p class="empty">No downloads completed this session.</p>
+                    {/each}
                 {:else if queueSection === 'completed'}
-                    {#each queue.completed as group (group.key)}
+                    <DownloadPages count={counts.completed} bind:page={completedPage} label="Completed" />
+                    {#each completedGroups as group (group.key)}
                         {@const series = group.jobs[0].Media.Parent}
-                        <button class="series" aria-expanded={!!expanded[`completed:${group.key}`]} onclick={() => {
-                            pages[`completed:${group.key}`] ??= 0;
-                            expanded[`completed:${group.key}`] = !expanded[`completed:${group.key}`];
-                        }}>
-                            <b>{expanded[`completed:${group.key}`] ? '▾' : '▸'} {series.Title} · {series.Parent.Title}</b>
-                            <span>{group.counts.completed} completed</span>
+                        {@const open = expanded[`completed:${group.key}`] ?? true}
+                        <button class="series" aria-expanded={open} onclick={() => expanded[`completed:${group.key}`] = !open}>
+                            <b>{open ? '▾' : '▸'} {series.Title} · {series.Parent.Title}</b>
+                            <span>{group.jobs.length} completed</span>
                         </button>
-                        {#if expanded[`completed:${group.key}`]}
-                            <DownloadPages count={group.counts.completed} bind:page={pages[`completed:${group.key}`]} label={series.Title} />
-                            {@const page = pages[`completed:${group.key}`]}
-                            {#each group.completed.slice(page * 50, (page + 1) * 50) as job (job)}
+                        {#if open}
+                            {#each group.jobs as job (job)}
                                 <DownloadManagerTask {job} bind:taskerror />
                             {/each}
                         {/if}
@@ -220,6 +256,26 @@
         <DownloadWebsites active={tab === 'Websites'} {now} {revision} />
         <DownloadDashboard {tab} {failures} {revision} {report} {counts} onTab={select} />
     </div>
+    <footer>
+        <div class="statusline">
+            <progress aria-label="Chapters completed" max={queue.total || 1} value={counts.completed}></progress>
+            <span>{report?.active.length ?? 0} scanning · {counts.downloading} downloading · {queue.waiting} waiting to save · {counts.processing - queue.waiting} saving · {counts.queued} queued · {counts.paused} paused · {counts.completed} completed · {counts.failed} failed</span>
+        </div>
+        {#if report}
+            <div class="statusline">
+                <progress aria-label="Series checked" max={report.total || 1} value={report.checked + report.failed + report.skippedSeries}></progress>
+                <span>{report.cancelled ? 'Stopped · ' : ''}{report.checked}/{report.total} series checked · {report.skippedSeries} skipped · {report.failed} errors · {report.found} candidates · {report.accepted} queued</span>
+            </div>
+        {/if}
+        {#if notice}
+            <div class="statusline warning">
+                <span role="status" title={notice}>{summary}</span>
+                <button aria-expanded={expandedWarning} onclick={() => expandedWarning = !expandedWarning}>{expandedWarning ? 'Hide details' : 'Details'}</button>
+                <CopyButton text="Copy message" title="Copy full message" copy={() => navigator.clipboard.writeText(notice)} />
+            </div>
+            {#if expandedWarning}<div class="detail">{notice}</div>{/if}
+        {/if}
+    </footer>
     {#if taskerror}
         <aside id="taskerrors">
             <button title="Closes the error panel and returns to the queue." onclick={() => taskerror = undefined}>Close errors</button>
@@ -236,7 +292,9 @@
 
 <style>
     #downloadmanager { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; font-size: .875rem; }
-    header { flex-shrink: 0; padding-bottom: .25rem; }
+    footer { flex: none; border-top: 1px solid var(--cds-border-subtle); padding-top: .4rem; }
+    .warning span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--cds-support-warning, #f1c21b); }
+    .detail { max-height: 5rem; overflow: auto; white-space: pre-wrap; }
     .vlayout { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 1rem; align-items: start; }
     .vtabs { display: flex; flex-direction: column; gap: .25rem; position: sticky; top: 0; }
     .vtabs button { height: 2.25rem; padding: 0 .75rem; text-align: left; color: inherit; background: var(--cds-layer, #333);
@@ -244,8 +302,7 @@
     .vtabs button[aria-selected='true'] { border-left-color: var(--cds-link-primary, #78a9ff); background: var(--cds-layer-hover, #555); }
     .vtabs button:hover { background: var(--cds-layer-hover, #555); }
     .vpanel { min-width: 0; }
-    .scanstatus { display: flex; align-items: center; gap: .75rem; margin-bottom: .5rem; }
-    .scanstatus progress { flex: 1; min-width: 8rem; }
+    .scanrow { padding: .75rem; margin-bottom: .5rem; background: var(--cds-layer, #333); }
     .statusline { display: flex; align-items: center; gap: .75rem; }
     .statusline progress { flex: 1; min-width: 8rem; }
     [role=tablist] { display: flex; flex: none; overflow-x: auto; border-bottom: 1px solid var(--cds-border-subtle); }

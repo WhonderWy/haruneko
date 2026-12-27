@@ -1,6 +1,7 @@
 import { DownloadTask, Status } from './DownloadTask';
 import { chapterPageUrl, indicator, rowSignature, type ChapterRow, matchRow } from './ChapterIndicators';
 import { DownloadPages } from './DownloadPages';
+import { FilesystemLog } from './exporters/FilesystemLog';
 import { classify, Day, DownloadPolicy, inWindow, seriesKey } from './DownloadPolicy';
 import { assess, failureRecord, isRestricted, recordOutcome, type Assessment, type Failure } from './DownloadRecovery';
 import { ObservableArray, type IObservable } from './Observable';
@@ -39,13 +40,15 @@ export function pincerOrder<T>(items: readonly T[]): T[] {
 }
 
 export class DownloadManager {
+    public readonly Filesystem = new FilesystemLog();
     public readonly Policy: DownloadPolicy;
     public readonly Ready: Promise<void>;
     private readonly queue = new ObservableArray<DownloadTask, DownloadManager>([], this);
     private readonly active = new Set<DownloadTask>();
     private readonly pendingWrites: (() => void)[] = [];
     private writers = 0;
-    private scan?: { sites: Set<string>; wake: () => void };
+    private scan?: { sites: Set<string>; wake: () => void; backends: () => Set<unknown> };
+    private readonly promoted = new WeakSet<DownloadTask>();
     private pauseVersion = 0;
     private readonly paceUntil = new Map<string, number>();
     private readonly clearing = new Set<string>();
@@ -235,9 +238,9 @@ export class DownloadManager {
     }
 
     // Reserve only the requested websites, before awaiting directory access.
-    public BeginScan(sites: Set<string>, resume: boolean, wake: () => void) {
+    public BeginScan(sites: Set<string>, resume: boolean, wake: () => void, backends: () => Set<unknown>) {
         if (this.scan) throw new Error('Scan already pending');
-        this.scan = { sites, wake };
+        this.scan = { sites, wake, backends };
         const version = this.pauseVersion;
         return this.Ready.then(() => {
             if (resume) this.ResumeRequested(version);
@@ -246,6 +249,23 @@ export class DownloadManager {
 
     public HasActive(site: string) {
         return [...this.active].some(task => this.Site(task) === site);
+    }
+
+    public QueuedSites() {
+        const sites = new Set<string>();
+        if (this.Policy.settings.paused) return sites;
+        for (const task of this.queue.Value) {
+            if (!sites.has(this.Site(task)) && this.Eligible(task)) sites.add(this.Site(task));
+        }
+        return sites;
+    }
+
+    public ActiveBackends() {
+        const keys = new Set<unknown>();
+        for (const task of this.active) {
+            if (task.Media instanceof Chapter) for (const key of task.Media.Parent.Parent.BackendKeys ?? []) keys.add(key);
+        }
+        return keys;
     }
 
     public EndScan() {
@@ -396,6 +416,7 @@ export class DownloadManager {
                 for (const task of group) task.Assessment = assessment;
             }
             if (front.size) {
+                for (const task of front) this.promoted.add(task);
                 this.queue.Value = [...front, ...tasks.filter(task => !front.has(task))];
             } else if (options.pincer) {
                 const admitted = new Set([...groups.values()].flat());
@@ -439,7 +460,10 @@ export class DownloadManager {
 
     public async Control(action: 'pause' | 'resume' | 'first' | 'retry', task?: DownloadTask, site?: string) {
         const targets = task ? [task] : this.queue.Value.filter(item => !site || this.Site(item) === site);
-        if (action === 'first') this.queue.Value = [task, ...this.queue.Value.filter(item => item !== task)];
+        if (action === 'first') {
+            this.promoted.add(task);
+            this.queue.Value = [task, ...this.queue.Value.filter(item => item !== task)];
+        }
         if (!task && (action === 'pause' || action === 'resume')) {
             const prefs = site ? this.Policy.Site(site) : this.Policy.settings;
             prefs.paused = action === 'pause';
@@ -526,10 +550,30 @@ export class DownloadManager {
         }
     }
 
+    private NextDownload() {
+        const backends = this.ActiveBackends();
+        for (const key of this.scan?.backends() ?? []) backends.add(key);
+        let best: DownloadTask;
+        let score = Infinity;
+        for (const task of this.queue.Value) {
+            if (!this.Eligible(task)) continue;
+            if (this.promoted.has(task) || task.Manual) return task;
+            const keys = task.Media instanceof Chapter ? task.Media.Parent.Parent.BackendKeys : [];
+            const cost = this.HasActive(this.Site(task)) ? 2 : keys?.some(key => backends.has(key)) ? 1 : 0;
+            if (!cost) return task;
+            if (cost < score) {
+                best = task;
+                score = cost;
+            }
+        }
+        return best;
+    }
+
     public Process() {
+        this.scan?.wake();
         this.StartWrites();
         while (!this.Policy.settings.paused && this.active.size - this.writers < this.Policy.settings.parallel) {
-            const task = this.queue.Value.find(item => this.Eligible(item));
+            const task = this.NextDownload();
             if (!task || this.proxy && this.proxy.Status.Value.state !== 'ready' || globalThis.navigator?.onLine === false) {
                 if (!this.waiting && this.queue.Value.some(item => item.Status.Value === Status.Queued)) {
                     this.waiting = true;
@@ -538,6 +582,7 @@ export class DownloadManager {
                 break;
             }
             this.active.add(task);
+            this.promoted.delete(task);
             const id = this.Site(task);
             const operation = this.Policy.Begin(id);
             void this.Run(task, operation.testing).catch(error => {
@@ -547,7 +592,6 @@ export class DownloadManager {
                 operation.finish();
                 if (task.Recovery) this.paceUntil.set(id, Date.now() + 1000);
                 this.active.delete(task);
-                if (this.scan?.sites.has(id) && !this.HasActive(id)) this.scan.wake();
                 this.Process();
             });
         }

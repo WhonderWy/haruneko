@@ -75,6 +75,17 @@ afterEach(() => {
 });
 
 describe('download policies', () => {
+    it('inherits the old chapter limit once and persists independent scan capacity', async () => {
+        const db = storage();
+        const legacy = { ...defaults, parallel: 5, scans: undefined };
+        await db.SavePersistent({ settings: legacy, history: [] }, Store.Downloads, 'preferences');
+        const { manager } = await fixture(db);
+        expect(manager.Policy.settings.scans).toBe(5);
+        manager.Policy.settings.scans = 3;
+        await manager.Policy.Save();
+        expect((await fixture(db)).manager.Policy.settings).toMatchObject({ parallel: 5, scans: 3 });
+    });
+
     it('separates list and media failures, tests recovery and respects manual suspension', async () => {
         const policy = new DownloadPolicy(storage());
         await policy.Ready;
@@ -341,6 +352,60 @@ describe('website incidents and parser review', () => {
 });
 
 describe('persistent downloads', () => {
+    it.each([
+        [undefined, 'Series ／ Title'],
+        ['My / alias', 'My ／ alias']
+    ])('records the exact image destination with folder alias %s', async (alias, folderName) => {
+        // The registry also constructs XML-based exporters in the Node test environment.
+        vi.stubGlobal('DOMParser', class {});
+        vi.stubGlobal('XMLSerializer', class {});
+        const { manager, scheduler, db } = await fixture();
+        const source = Object.create(plugin) as MangaPlugin;
+        Object.defineProperties(source, { storageController: { value: db }, URI: { value: new URL('https://example.org') } });
+        const item = new Manga(null, source, 'series', 'Series / Title').CreateEntry('chapter', '第1話「まず名前から」');
+        manager.Policy.series['site :: series'] = { alias, primary: 'other' };
+        manager.Policy.series.other = { alias: 'Shared alias' };
+        const opened: string[] = [];
+        const stream = { write: vi.fn(), close: vi.fn() };
+        const handle = {
+            name: 'folder',
+            values: () => [].values(),
+            getDirectoryHandle: async (name: string) => {
+                opened.push(name);
+                return handle;
+            },
+            getFileHandle: async (name: string) => {
+                opened.push(name);
+                return { createWritable: async () => stream };
+            }
+        };
+        const directory = { EnsureAccess: vi.fn(), Value: handle };
+        const settings = { OpenScope: () => ({ Get: (key: string) => key === Key.MediaDirectory ? directory :
+            { Value: key === Key.MangaExportFormat ? 'image/*' : key === Key.UseWebsiteSubDirectory } }) } as unknown as SettingsManager;
+        const scanner = new DownloadDirectoryScanner(db, settings, scheduler, manager.Policy);
+        vi.spyOn(scanner, 'Record').mockImplementation(async (_chapter, _output, parts) => parts.join('/'));
+        vi.stubGlobal('HakuNeko', {
+            DownloadManager: manager, SettingsManager: settings, DownloadDirectoryScanner: scanner,
+            MediaFolder: { Directory: directory, Path: { Value: '/mnt/media' } }
+        });
+        const key = await db.SaveTemporary(new Blob(['image'], { type: 'image/png' }));
+        await item.Store(new Map([[0, key]]));
+        expect(opened).toEqual(['Site', folderName, '第1話「まず名前から」', '1.png']);
+        expect(scanner.Path(item)).toEqual(opened.slice(0, -1));
+        expect(item.OutputPath).toBe(opened.slice(0, -1).join('/'));
+        const rows = manager.Filesystem.Recent().reverse();
+        expect(rows.map(row => row.event)).toEqual(['OPEN', 'OPEN', 'OPEN', 'WRITE', 'SAVED']);
+        expect(rows.map(row => row.path)).toEqual([1, 2, 3, 4, 4].map(n => `/mnt/media/${opened.slice(0, n).join('/')}`));
+        expect(rows.every(row => !row.relative)).toBe(true);
+        expect(manager.Policy.history).toEqual([]);
+        manager.Policy.series['site :: series'].alias = 'Changed';
+        HakuNeko.MediaFolder.Path.Value = '/mnt/changed';
+        expect(scanner.Path(item)[1]).toBe('Changed');
+        expect(item.Parent.Title).toBe('Series / Title');
+        expect(item.Destination).toEqual({ root: '/mnt/media', path: `/mnt/media/Site/${folderName}/第1話「まず名前から」`,
+            parts: opened.slice(0, -1), alias });
+    });
+
     function mockImages(items: Chapter[]) {
         vi.stubGlobal('createImageBitmap', async () => ({ close() {} }));
         const fetch = vi.fn(async () => new Blob(['image']));
@@ -563,6 +628,81 @@ describe('Download ALL series', () => {
         return { auto, bookmark, bookmarks, scanner, add };
     }
 
+    it('scans five sites and downloads from five others without borrowing idle slots', async () => {
+        const { manager } = await fixture();
+        const { auto, bookmarks, add } = scanFixture(manager, [chapter('first')]);
+        const items = Array.from({ length: 11 }, (_, i) => otherChapter(`site-${i}`, `chapter-${i}`));
+        for (const item of items) add(item);
+        const scans = Promise.withResolvers<void>();
+        const downloads = Promise.withResolvers<void>();
+        for (const bookmark of bookmarks.Entries.Value) bookmark.Update.mockReturnValue(scans.promise);
+        const started: string[] = [];
+        vi.spyOn(DownloadTask.prototype, 'Run').mockImplementation(async function(this: DownloadTask) {
+            started.push(this.Media.Parent.Parent.Identifier);
+            await downloads.promise;
+            Reflect.set(this.Status, 'Value', Status.Completed);
+        });
+        manager.Policy.settings.scans = 5;
+        manager.Policy.settings.parallel = 5;
+        const running = auto.Run('check');
+        await vi.waitFor(() => expect(auto.Report.Value.active).toHaveLength(5));
+        expect(bookmarks.Entries.Value.filter(item => item.Update.mock.calls.length)).toHaveLength(5);
+        await manager.EnqueueWithOptions(items);
+        await manager.Control('resume');
+        expect(started).toHaveLength(5);
+        expect(new Set([...started, ...auto.Report.Value.active.map(row => row.site)]).size).toBe(10);
+        auto.Cancel();
+        scans.resolve();
+        expect(await running).toMatchObject({ cancelled: true, active: [] });
+        expect(started).toHaveLength(5);
+        downloads.resolve();
+        await vi.waitFor(() => expect(started).toHaveLength(items.length));
+    });
+
+    it('prefers distinct backends, falls back to shared ones and respects live scan limits', async () => {
+        const { manager } = await fixture();
+        const { auto, bookmark, add } = scanFixture(manager, [chapter('first')]);
+        const same = add(otherChapter('same', 'same'));
+        const different = add(otherChapter('different', 'different'));
+        const shared = vi.fn();
+        vi.spyOn(bookmark.Parent, 'BackendKeys', 'get').mockReturnValue([shared]);
+        vi.spyOn(same.Parent, 'BackendKeys', 'get').mockReturnValue([shared]);
+        const gate = Promise.withResolvers<void>();
+        for (const item of [bookmark, same, different]) item.Update.mockReturnValue(gate.promise);
+        const running = auto.Run('check');
+        await vi.waitFor(() => expect(bookmark.Update).toHaveBeenCalledOnce());
+        expect(auto.Report.Value.active).toHaveLength(1);
+        manager.Policy.settings.scans = 2;
+        manager.Process();
+        expect(different.Update).toHaveBeenCalledOnce();
+        expect(same.Update).not.toHaveBeenCalled();
+        manager.Policy.settings.scans = 3;
+        manager.Process();
+        expect(same.Update).toHaveBeenCalledOnce();
+        gate.resolve();
+        expect(await running).toMatchObject({ checked: 3, active: [] });
+    });
+
+    it('uses otherwise idle websites for scans when Download ALL resumes a paused queue', async () => {
+        const { manager } = await fixture();
+        const { auto, bookmark, add } = scanFixture(manager, [chapter('first')]);
+        const other = add(otherChapter('other', 'other'));
+        const gate = Promise.withResolvers<void>();
+        other.Update.mockReturnValue(gate.promise);
+        const run = vi.spyOn(DownloadTask.prototype, 'Run').mockImplementation(async function(this: DownloadTask) {
+            await gate.promise;
+            Reflect.set(this.Status, 'Value', Status.Completed);
+        });
+        await manager.EnqueueWithOptions([chapter('waiting')]);
+        const running = auto.Run('all');
+        await vi.waitFor(() => expect(other.Update).toHaveBeenCalledOnce());
+        expect(run).toHaveBeenCalledOnce();
+        expect(bookmark.Update).not.toHaveBeenCalled();
+        auto.Cancel();
+        gate.resolve();
+        expect(await running).toMatchObject({ cancelled: true });
+    });
+
     it('finishes active jobs on the same site, scans, then starts manual, existing and new jobs in order', async () => {
         const { manager } = await fixture();
         manager.Policy.settings.parallel = manager.Policy.Site('site').parallel = 2;
@@ -603,6 +743,7 @@ describe('Download ALL series', () => {
         const slow = Promise.withResolvers<void>();
         bookmark.Update.mockReturnValue(slow.promise);
         add(otherChapter('fast', 'new'));
+        manager.Policy.settings.scans = 2;
         manager.Policy.settings.parallel = 2;
         const started: string[] = [];
         vi.spyOn(DownloadTask.prototype, 'Run').mockImplementation(async function(this: DownloadTask) {
@@ -647,7 +788,7 @@ describe('Download ALL series', () => {
         await vi.waitFor(() => expect(started).toEqual(['active', 'queued']));
     });
 
-    it('releases pending websites on cancel but protects an in-flight update until it settles', async () => {
+    it('leaves pending websites free to download and protects an in-flight update through cancellation', async () => {
         const { manager } = await fixture();
         const { auto, bookmark, add } = scanFixture(manager, [chapter('slow')]);
         const other = add(otherChapter('other', 'pending'));
@@ -661,9 +802,9 @@ describe('Download ALL series', () => {
         await manager.EnqueueWithOptions([chapter('held'), otherChapter('other', 'released')]);
         const running = auto.Run('all');
         await vi.waitFor(() => expect(bookmark.Update).toHaveBeenCalledOnce());
-        expect(started).toEqual([]);
-        auto.Cancel();
         await vi.waitFor(() => expect(started).toEqual(['released']));
+        auto.Cancel();
+        expect(started).toEqual(['released']);
         expect(other.Update).not.toHaveBeenCalled();
         gate.resolve();
         expect(await running).toMatchObject({ cancelled: true, accepted: 0 });
@@ -719,7 +860,7 @@ describe('Download ALL series', () => {
 
     it('limits scans across sites, skips busy sites and stops dispatching on cancellation', async () => {
         const { manager } = await fixture();
-        manager.Policy.settings.parallel = 2;
+        manager.Policy.settings.scans = 2;
         const { auto, bookmarks, bookmark, scanner } = scanFixture(manager, [chapter('a')]);
         const gate = Promise.withResolvers<void>();
         bookmark.Update.mockReturnValue(gate.promise);
@@ -746,7 +887,7 @@ describe('Download ALL series', () => {
 
     it('reserves the shared destination for the preferred source even when it finishes last', async () => {
         const { manager } = await fixture();
-        manager.Policy.settings.parallel = 2;
+        manager.Policy.settings.scans = 2;
         const { auto, bookmark, bookmarks, scanner } = scanFixture(manager, [chapter('preferred')]);
         const gate = Promise.withResolvers<void>();
         bookmark.Update.mockReturnValue(gate.promise);
@@ -773,7 +914,7 @@ describe('Download ALL series', () => {
 
     it.each(['automatic', 'all'] as const)('checks locked stretches and queues isolated free chapters in %s', async mode => {
         const { manager } = await fixture();
-        vi.spyOn(manager, 'Process').mockImplementation(() => {});
+        manager.Policy.storagePause = 'Downloads paused: test storage';
         const parent = new Manga(null, plugin, 'series', 'Series');
         const free = [1, 2, 3, 47, 64, 98, 99, 100];
         const entries = Array.from({ length: 100 }, (_, i) => {
@@ -920,7 +1061,7 @@ describe('Download ALL series', () => {
 
     it('offers one outage probe through cooldown and keeps other chapters deferred', async () => {
         const { manager, scheduler } = await fixture();
-        vi.spyOn(manager, 'Process').mockImplementation(() => {});
+        manager.Policy.storagePause = 'Downloads paused: test storage';
         const entries = [chapter('1'), chapter('2')];
         const { auto } = scanFixture(manager, entries);
         manager.Policy.Suspend('site', 'media', 'Series', 'HTTP 503');

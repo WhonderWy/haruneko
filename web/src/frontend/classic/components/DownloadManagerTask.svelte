@@ -8,6 +8,7 @@
     import { Status } from '../../../engine/DownloadTask';
     import { Chapter } from '../../../engine/providers/MangaPlugin';
     import { accessLabels } from '../../../engine/ChapterIndicators';
+    import { CreateRemoteProcedureCallContract } from '../../../engine/platform/RemoteProcedureCallContract';
 
     interface Props {
         job: DownloadTask;
@@ -18,6 +19,30 @@
     let waitingToSave = $state(false);
     let progress = $state(0);
     let restriction = $state('');
+    let destination = $state.raw<DownloadTask['Destination']>();
+    let feedback = $state('');
+    let timer: ReturnType<typeof setTimeout>;
+    $effect(() => () => clearTimeout(timer));
+    function notify(message: string) {
+        clearTimeout(timer);
+        feedback = message;
+        timer = setTimeout(() => feedback = '', 4000);
+    }
+    async function copyPath() {
+        try {
+            await navigator.clipboard.writeText(destination.path);
+            notify('Path copied');
+        } catch {
+            notify('Copy failed. Select the path and copy it manually.');
+        }
+    }
+    async function openFolder() {
+        try {
+            await CreateRemoteProcedureCallContract().ShowItemInFolder(destination.root, ...destination.parts);
+        } catch (error) {
+            notify(`Could not open folder: ${error.message ?? error}`);
+        }
+    }
     $effect(() => {
         if (status !== Status.Queued || !(job.Media instanceof Chapter)) return;
         const chapter = job.Media;
@@ -38,6 +63,7 @@
         const update = () => {
             progress = task.Progress.Value;
             status = task.Status.Value;
+            destination = task.Destination;
             waitingToSave = task.WaitingToSave.Value;
         };
         const schedule = () => frame ??= requestAnimationFrame(() => {
@@ -120,6 +146,19 @@
             }}
         />
     </div>
+    {#if destination}
+        <div class="destination">
+            {#if destination.alias}<span>Folder alias: {destination.alias}</span>{/if}
+            {#if !destination.root}<span>Relative to the media directory:</span>{/if}
+            <code>{destination.path}</code>
+            <div class="action">
+                <button type="button" class="copy-path" onclick={copyPath}>Copy path</button>
+                <button type="button" onclick={openFolder} disabled={!destination.root}
+                    title={destination.root ? 'Open the folder containing the downloaded files' : 'The desktop media directory was unavailable at export time'}>Open folder</button>
+                <span role="status">{feedback}</span>
+            </div>
+        </div>
+    {/if}
 </div>
 
 <style>
@@ -133,6 +172,16 @@
     .progress {
         min-width: 0;
     }
+    .destination {
+        grid-column: 1 / -1;
+        min-width: 0;
+        margin: -.5rem 0 1rem;
+        display: grid;
+        gap: .375rem;
+        overflow-wrap: anywhere;
+    }
+    .destination code { user-select: text; cursor: text; white-space: pre-wrap; }
+    .destination .action { flex-wrap: wrap; }
     .progress :global(.bx--progress-bar__label-text) {
         min-width: 0;
         display: block;

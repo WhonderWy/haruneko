@@ -100,8 +100,16 @@ export abstract class MediaContainer<T extends MediaChild> {
     }
 }
 
+export type DownloadDestination = {
+    readonly path: string;
+    readonly root: string;
+    readonly parts: readonly string[];
+    readonly alias?: string;
+};
+
 export abstract class StoreableMediaContainer<T extends MediaItem> extends MediaContainer<T> {
 
+    public Destination?: DownloadDestination;
     public abstract get IsStored(): IObservable<boolean, MediaContainer<T>>;
     public abstract Store(resources: Map<number, string>): Promise<void>;
 }

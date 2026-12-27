@@ -1,5 +1,5 @@
 import * as fs from 'node:fs/promises';
-import { outputPath } from '../../../src/DownloadOutput';
+import { outputFolder } from '../../../src/DownloadOutput';
 import type { Contract } from '../../../src/rpc/Contract';
 import { type IPC, Channels } from './InterProcessCommunication';
 
@@ -43,8 +43,6 @@ export class RemoteProcedureCallContract implements Contract {
     }
 
     public async ShowItemInFolder(rootPath: string, ...segments: string[]): Promise<void> {
-        const output = outputPath(rootPath, segments);
-        await fs.access(output);
-        nw.Shell.showItemInFolder(output);
+        nw.Shell.openItem(await outputFolder(rootPath, segments));
     }
 }

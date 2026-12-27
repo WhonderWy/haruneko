@@ -3,6 +3,7 @@
     import { Key } from '../../../engine/SettingsGlobal';
     import type { Check, Numeric, Text } from '../../../engine/SettingsManager';
     import type { SeriesPolicy } from '../../../engine/DownloadPolicy';
+    import type { FileEntry } from '../../../engine/exporters/FilesystemLog';
     import type { DownloadQueue } from '../stores/DownloadQueue.svelte';
     import { InteractiveFileContentProvider } from '../../../engine/InteractiveFileContentProvider';
     import { CreateRemoteProcedureCallContract } from '../../../engine/platform/RemoteProcedureCallContract';
@@ -36,9 +37,10 @@
     let capturing = $state('');
     function viewLog(site: string, series: string, chapter?: string) {
         query = [site, series, chapter].filter(Boolean).join(' ');
-        showHistory = true;
+        logSource = 'History';
+        severity = 'All';
         historyPage = 0;
-        onTab('Settings & History');
+        onTab('Logs');
     }
     async function capture(site: string, series: string, chapterId: string, key: string) {
         const plugin = HakuNeko.PluginController.WebsitePlugins.find(p => p.Identifier === site);
@@ -64,9 +66,38 @@
     let showFailures = $state(true);
     let showLibrary = $state(true);
     let showSchedule = $state(true);
-    let showHistory = $state(false);
+    let severity = $state('All');
+    let logSource = $state('History');
+    let files = $state.raw<FileEntry[]>([]);
+    const fileLevel = (row: FileEntry) => row.event === 'ERROR' ? 'Error' : row.event === 'RETRY' ? 'Warning' : 'Info';
+    const filteredFiles = $derived(files.filter(row => (severity === 'All' || fileLevel(row) === severity)
+        && (!term || [row.event, row.path, row.operation, row.error].join(' ').toLowerCase().includes(term))));
+    $effect(() => {
+        if (tab !== 'Logs' || logSource !== 'Filesystem') return;
+        const log = manager.Filesystem;
+        let frame: number;
+        const refresh = () => {
+            frame = undefined;
+            files = log.Recent();
+        };
+        const schedule = () => frame ??= requestAnimationFrame(refresh);
+        refresh();
+        log.Changed.Subscribe(schedule);
+        return () => {
+            cancelAnimationFrame(frame);
+            log.Changed.Unsubscribe(schedule);
+            files = [];
+        };
+    });
+    async function exportFiles() {
+        const data = new Blob([JSON.stringify(filteredFiles, null, 2)], { type: 'application/json' });
+        await new InteractiveFileContentProvider().SaveFile(data, { suggestedName: 'filesystem-log.json' });
+    }
+    function level(result: string) {
+        if (result === 'completed' || result.startsWith('skipped:')) return 'Info';
+        return /suspended|rate limit|offline|cancelled/.test(result) ? 'Warning' : 'Error';
+    }
     let failuresSection = $state(UiState.downloadSubTabs['Failures'] ?? 'failures');
-    let settingsSection = $state(UiState.downloadSubTabs['Settings & History'] ?? 'schedule');
     let librarySection = $state(UiState.downloadSubTabs['Library'] ?? 'series');
     let free = $state<number>();
     let series = $state('');
@@ -75,7 +106,8 @@
     let bookmarks = $state.raw<Bookmark[]>([]);
     const selected = $derived(bookmarks.find(b => b.StorageKey === series));
     const controls = [
-        ['parallel', 'Concurrent chapters', 1, 8], ['writes', 'Concurrent filesystem writes', 1, 8],
+        ['parallel', 'Concurrent downloads', 1, 8], ['scans', 'Concurrent scans', 1, 8],
+        ['writes', 'Concurrent filesystem writes', 1, 8],
         ['kib', 'Bandwidth (KiB/s, 0 unlimited)', 0, 1000000],
         ['reserve', 'Free space reserve (MiB)', 0, 10000000], ['start', 'Batch start hour', 0, 23],
         ['end', 'Batch end hour (same = all day)', 0, 23], ['threshold', 'Failures before suspension', 1, 100],
@@ -83,7 +115,8 @@
         ['unavailableAfter', '404s before marking unavailable', 1, 100], ['reviewAfter', 'Failures before review', 1, 100]
     ] as const;
     const controlTitles: Record<string, string> = {
-        parallel: 'Limits downloads and scans separately. Each website finishes its active downloads before scanning.',
+        parallel: 'Maximum chapters downloading at once, independent of scans.',
+        scans: 'Maximum websites scanning at once. A website cannot scan and download at the same time.',
         writes: 'How many chapters can save at once. Each writes one file at a time. Keep this at 1 for SMB network drives.',
         kib: 'Caps download throughput — browsing stays responsive while chapters download.',
         reserve: 'Stops downloads before the disk fills — a full drive never corrupts a chapter mid-write.',
@@ -105,9 +138,10 @@
         pref: { ...policy.series[series] }, findings: library.findings, repair: library.repairs.length, expired: library.expired.length
     });
     const history = $derived.by(() => {
-        if (tab !== 'Settings & History' || !showHistory) return [];
+        if (tab !== 'Logs' || logSource !== 'History') return [];
         const rows = settings.revision === revision ? policy.history : [];
-        return term ? rows.filter(item => [item.site, item.series, item.chapter, item.result, item.detail].join(' ').toLowerCase().includes(term)) : rows.slice();
+        return rows.filter(item => (severity === 'All' || level(item.result) === severity)
+            && (!term || [item.site, item.series, item.chapter, item.result, item.detail].join(' ').toLowerCase().includes(term)));
     });
     const filtered = $derived(filter ? failures.filter(entry => entry.failure.hold === filter) : failures);
     const recovered = $derived(failures.filter(entry => manager.Recovered(entry.key)).length);
@@ -164,14 +198,14 @@
         };
     });
     $effect(() => {
-        if (tab !== 'Settings & History') return;
+        if (tab !== 'Settings') return;
         for (const setting of [enabled, schedule, command]) setting.Subscribe(changed);
         return () => {
             for (const setting of [enabled, schedule, command]) setting.Unsubscribe(changed);
         };
     });
     $effect(() => {
-        if (tab !== 'Settings & History' || !showHistory) return;
+        if (tab !== 'Logs') return;
         const value = query.trim().toLowerCase();
         const timer = setTimeout(() => {
             if (value !== term) historyPage = 0;
@@ -201,7 +235,7 @@
         const replacement = bookmarks.find(b => b.StorageKey === target);
         if (!replacement || !selected || !confirm(`Replace ${selected.Title} with ${replacement.Title} (${replacement.Parent.Title})?`)) return;
         await HakuNeko.BookmarkPlugin.Migrate(selected, replacement);
-        policy.series[target] = { ...policy.series[series], ...policy.series[target], primary: '', alias: policy.Title(selected) };
+        policy.series[target] = { ...policy.series[series], ...policy.series[target], primary: '' };
         for (const pref of Object.values(policy.series)) if (pref.primary === series) pref.primary = target;
         delete policy.series[series];
         await HakuNeko.ItemflagManager.LoadContainerFlags(replacement);
@@ -296,14 +330,7 @@
     {/if}
         </div>
     </div>
-{:else if tab === 'Settings & History'}
-    <div class="vlayout">
-        <div class="vtabs" role="tablist" aria-orientation="vertical" aria-label="Settings and history">
-            <button role="tab" aria-selected={settingsSection === 'schedule'} onclick={() => { settingsSection = 'schedule'; UiState.SetSubTab('Settings & History', 'schedule'); }}>Schedule &amp; limits</button>
-            <button role="tab" aria-selected={settingsSection === 'history'} onclick={() => { settingsSection = 'history'; UiState.SetSubTab('Settings & History', 'history'); }}>History &amp; backup</button>
-        </div>
-        <div class="vpanel">
-    {#if settingsSection === 'schedule'}
+{:else if tab === 'Settings'}
         <div class="fieldgrid">
             <div class="checkrow">
                 <label class="checkitem" title="Automatic chapter-list checks — new chapters are found without manual refreshes, per the automatic-check requirement.">Check bookmarks automatically <input type="checkbox" checked={settings.automatic} onchange={e => enabled.Value = e.currentTarget.checked} /></label>
@@ -322,7 +349,6 @@
             {/each}
             <label class="field" title="Post-download command (must match HARUNEKO_POST_DOWNLOAD) — runs after each completed download so external tools stay in sync."><span>Post Command (must match HARUNEKO_POST_DOWNLOAD)</span><input value={settings.command} onchange={e => command.Value = e.currentTarget.value.trim()} /></label>
         </div>
-    {:else}
         <div class="actions">
             <button class="dm-btn" title="Exports recent results and website states — one file that shows which sites are healthy, suspended, or rate-limited." onclick={() => act(diagnostics)}>Export diagnostics</button>
             <button class="dm-btn" title="Backs up bookmarks, preferences, progress and history — restores exactly where you left off on another machine." onclick={() => act(() => HakuNeko.LibraryBackup.Export())}>Back up library</button>
@@ -334,16 +360,43 @@
             }}>Restore backup</button>
             <button class="dm-btn" title="Clears recorded failure history — old failures stop influencing cooldowns and suspensions." onclick={() => act(() => manager.ClearFailures(), 'Failure history cleared')}>Clear failures</button>
         </div>
-        <label title="Searches history by site, series, chapter or result — finds any past event in one place.">Search history<input type="search" bind:value={query} /></label>
+{:else if tab === 'Logs'}
+        <div class="actions logfilters">
+            <label>Log <select id="log-source" bind:value={logSource} onchange={() => {
+                historyPage = 0;
+                query = term = '';
+                severity = 'All';
+            }}><option>History</option><option>Filesystem</option></select></label>
+            <label>Search logs <input type="search" bind:value={query} /></label>
+            <label>Severity <select bind:value={severity} onchange={() => historyPage = 0}>
+                <option>All</option><option value="Error">Errors</option><option value="Warning">Warnings</option><option>Info</option>
+            </select></label>
+            {#if logSource === 'Filesystem'}
+                <button disabled={!filteredFiles.length} onclick={() => act(exportFiles)} title="Export matching entries, including full paths, as JSON">Export filesystem log</button>
+            {/if}
+        </div>
+    {#if logSource === 'Filesystem'}
+        <p>Current session · newest first · {filteredFiles.length} matching entries. Relative paths start at the media directory.</p>
+        <DownloadPages count={filteredFiles.length} bind:page={historyPage} label="Filesystem" />
+        <ol>{#each filteredFiles.slice(historyPage * 50, (historyPage + 1) * 50) as row (row)}
+            <li class="fileentry">
+                <b class="severity" data-level={fileLevel(row)}>{row.event}</b> · {format(row.time)} · {row.operation} · attempt {row.attempt}
+                {#if row.size !== undefined} · {row.size} bytes{/if}
+                <button onclick={() => act(() => navigator.clipboard.writeText(row.path), 'Path copied')}>Copy path</button>
+                <div>{row.relative ? 'Relative: ' : ''}<code>{row.path}</code></div>
+                {#if row.error}<div>{row.error}</div>{/if}
+                <small>UTF-8 bytes per path component: {row.componentBytes.join(' / ')}</small>
+            </li>
+        {:else}<li>No matching filesystem activity.</li>{/each}</ol>
+    {:else}
         <DownloadPages count={history.length} bind:page={historyPage} label="History" />
         <ol>{#each history.slice(historyPage * 50, (historyPage + 1) * 50) as row}
-            <li>{format(row.time)} · {row.site} · {row.series} {row.chapter} · {row.result} {row.detail || ''}
+            <li><b class="severity" data-level={level(row.result)}>{level(row.result)}</b> · {format(row.time)} · {row.site} · {row.series} {row.chapter} · {row.result}
+                {#if row.detail}<details><summary>Details</summary>{row.detail}</details>{/if}
                 {#if row.url} · <a href={row.url} target="_blank" rel="noreferrer">Open page</a>{/if}
             </li>
-        {/each}</ol>
+        {:else}<li>No matching log entries.</li>{/each}</ol>
     {/if}
-        </div>
-    </div>
 {:else if tab === 'Library'}
     <div class="actions">
         <button class="dm-btn" title="Verifies every archive — incomplete downloads are re-queued instead of silently missing." disabled={busy} onclick={() => auto.Run('verify')}>Verify library</button>
@@ -369,7 +422,15 @@
             {@const pref = snapshot.pref}
             <p>Next check: {snapshot.next} {pref.listFailures ? `· ${pref.listFailures} failed checks` : ''}</p>
             <div class="fieldgrid">
-                <label class="field" title="Folder alias — keeps duplicate series in tidy, recognisable folders on disk."><span>Folder alias</span><input value={pref.alias || ''} onchange={e => configure({ alias: e.currentTarget.value.trim() })} /></label>
+                <span>Series title</span><b>{selected.Title}</b>
+                <label class="field" title="Overrides the folder for future downloads of this series only. Clear to use the original title. Existing files stay in place.">
+                    <span>Folder alias</span>
+                    <input id="folder-alias" value={pref.alias ?? ''} placeholder={selected.Title} onchange={event => {
+                        const alias = event.currentTarget.value.trim();
+                        event.currentTarget.value = alias;
+                        configure({ alias: alias || undefined });
+                    }} />
+                </label>
                 <label class="field" title="Check interval — controls how often this series is polled, so checks match its release cadence."><span>Check interval</span>
                     <ComboBox size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
                         selectedId={pref.cadence || 'adaptive'} on:select={event => configure({ cadence: event.detail.selectedId as SeriesPolicy['cadence'] })}
@@ -387,18 +448,10 @@
                 {/if}
                 <label class="field" title="Preferred source — downloads come from the trusted copy when the same series exists on two sites."><span>Preferred source for this alternative</span>
                     <ComboBox size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
-                        selectedId={pref.primary || ''} on:select={event => {
-                            const primary = event.detail.selectedId;
-                            const source = bookmarks.find(b => b.StorageKey === primary);
-                            if (source) {
-                                const parent = policy.series[primary] ??= {};
-                                parent.alias ||= source.Title;
-                            }
-                            configure({ primary });
-                        }}
+                        selectedId={pref.primary || ''} on:select={event => configure({ primary: event.detail.selectedId })}
                         items={[{ id: '', text: 'Use this series first' }, ...bookmarks.filter(b => b !== selected && !policy.series[b.StorageKey]?.primary).map(b => ({ id: b.StorageKey, text: `${b.Title} · ${b.Parent.Title}` }))]} />
                 </label>
-                <label class="field" title="Chapter number offset — filenames match the numbering you expect even when the site differs."><span>Chapter number offset</span><input class="narrow" type="number" value={pref.offset || 0} onchange={e => configure({ offset: e.currentTarget.valueAsNumber || 0 })} /></label>
+                <label class="field" title="Align chapter numbers when comparing linked sources. Folder names stay unchanged."><span>Chapter number offset</span><input class="narrow" type="number" value={pref.offset || 0} onchange={e => configure({ offset: e.currentTarget.valueAsNumber || 0 })} /></label>
                 <label class="field" title="ComicInfo language code — readers show the correct language metadata for translated series."><span>Language code for ComicInfo</span><input value={pref.language || ''} onchange={e => configure({ language: e.currentTarget.value.trim() })} /></label>
                 <label class="field" title="Ignore gaps — chapters that will never appear stop being retried and reported missing."><span>Ignore gaps (comma-separated)</span><input value={pref.ignored || ''} onchange={e => configure({ ignored: e.currentTarget.value })} /></label>
                 <label class="field" title="Move bookmark to a replacement — settings and history carry over when switching sites."><span>Move bookmark to</span>
@@ -406,7 +459,7 @@
                         bind:selectedId={target}
                         items={bookmarks.filter(b => b !== selected && !b.IsOrphaned).map(b => ({ id: b.StorageKey, text: `${b.Title} · ${b.Parent.Title}` }))} />
                 </label>
-                <button class="dm-btn span2" title="Migrates the bookmark — aliases, cadence and history carry over to the replacement." disabled={!target || busy} onclick={() => act(migrate)}>Migrate bookmark</button>
+                <button class="dm-btn span2" title="Migrates the bookmark — cadence and history carry over to the replacement." disabled={!target || busy} onclick={() => act(migrate)}>Migrate bookmark</button>
             </div>
         {/if}
         <div class="actions">
@@ -429,6 +482,9 @@
 {/if}
 
 <style>
+    .severity[data-level=Error] { color: var(--cds-support-error, #ff8389); }
+    .severity[data-level=Warning] { color: var(--cds-support-warning, #f1c21b); }
+    summary { cursor: pointer; }
     .vlayout { display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 1rem; align-items: start; }
     .vtabs { display: flex; flex-direction: column; gap: .25rem; position: sticky; top: 0; }
     .vtabs button { height: 2.25rem; padding: 0 .75rem; text-align: left; color: inherit; background: var(--cds-layer, #333);
@@ -446,6 +502,11 @@
     .fieldgrid .narrow { width: 7rem; justify-self: start; }
     .fieldgrid .span2 { grid-column: 1 / -1; justify-self: start; }
     .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .6rem; }
+    .logfilters { align-items: end; }
+    .logfilters select, .logfilters input { display: block; height: 2.25rem; padding: .4rem; color: inherit; background: var(--cds-layer, #333); border: 1px solid var(--cds-border-strong, #888); }
+    .fileentry { border-bottom: 1px solid var(--cds-border-subtle, #888); }
+    .fileentry code { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .fileentry button { height: 1.75rem; margin-left: .5rem; }
     button, input { background: var(--cds-layer, #333); color: inherit; border: 1px solid var(--cds-border-strong, #888); padding: .4rem; }
     button { cursor: pointer; height: 2.25rem; padding: 0 .75rem; display: inline-flex; align-items: center; justify-content: center; gap: .4rem; }
     button:hover:enabled { background: var(--cds-layer-hover, #555); }

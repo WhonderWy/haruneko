@@ -48,9 +48,7 @@
         return () => policy.Changed.Unsubscribe(update);
     });
     import { Key as GlobalKey } from '../../../engine/SettingsGlobal';
-    import { MangaExportFormat } from '../../../engine/exporters/MangaExporterRegistry';
-    import { SanitizeFileName } from '../../../engine/StorageController';
-    import type { Check, Choice, Directory } from '../../../engine/SettingsManager';
+    import type { Directory } from '../../../engine/SettingsManager';
     import { GlobalSettings } from '../stores/Settings.svelte';
     import { CreateRemoteProcedureCallContract } from '../../../engine/platform/RemoteProcedureCallContract';
     
@@ -101,6 +99,8 @@
     let downloadTask: DownloadTask = $derived(tasks.find((task) => task.Media.IsSameAs(item)));
     let downloadTaskStatus: Status = $state();
     let desktopPath = $state(HakuNeko.MediaFolder.Path.Value);
+    const canOpenFolder = $derived(downloadTaskStatus === Status.Completed && downloadTask?.Destination
+        ? !!downloadTask.Destination.root : !!desktopPath);
     onMount(() => {
         const update = (path: string) => desktopPath = path;
         HakuNeko.MediaFolder.Path.Subscribe(update);
@@ -136,29 +136,13 @@
     }
 
     async function openDownloadDirectory() {
-        const settings = HakuNeko.SettingsManager.OpenScope();
-        const directoryPath = await HakuNeko.MediaFolder.Resolve();
+        const saved = downloadTaskStatus === Status.Completed ? downloadTask?.Destination : undefined;
+        const directoryPath = saved ? saved.root : await HakuNeko.MediaFolder.Resolve();
         if(!directoryPath) {
             alert('The download directory path is unavailable in this runtime.');
             return;
         }
-        const segments = [];
-        if(settings.Get<Check>(GlobalKey.UseWebsiteSubDirectory).Value && item.Parent?.Parent) {
-            segments.push(SanitizeFileName(item.Parent.Parent.Title));
-        }
-        if(item.Parent) {
-            segments.push(SanitizeFileName(HakuNeko.DownloadManager.Policy.Title(item.Parent)));
-        }
-        const format = settings.Get<Choice>(GlobalKey.MangaExportFormat).Value;
-        let fileName = item.Title;
-        if(format === MangaExportFormat.CBZ) {
-            fileName += '.cbz';
-        } else if(format === MangaExportFormat.PDF) {
-            fileName += '.pdf';
-        } else if(format === MangaExportFormat.EPUB) {
-            fileName += '.epub';
-        }
-        segments.push(SanitizeFileName(fileName));
+        const segments = saved?.parts ?? HakuNeko.DownloadDirectoryScanner.Path(item);
         try {
             await CreateRemoteProcedureCallContract().ShowItemInFolder(directoryPath, ...segments);
         } catch (error) {
@@ -250,8 +234,8 @@
             kind="ghost"
             tooltipPosition="right"
             tooltipAlignment="end"
-            disabled={!desktopPath}
-            iconDescription={desktopPath ? 'Download complete' : 'Verify the media folder in Settings to open it'}
+            disabled={!canOpenFolder}
+            iconDescription={canOpenFolder ? 'Open download folder' : 'Desktop path unavailable for this download'}
             onclick={openDownloadDirectory}
         >
             <FolderOpen fill="var(--cds-support-warning)" />
@@ -278,7 +262,7 @@
         iconDescription="View"
         onclick={(event) => onView(event)}
     />
-    <ClickableTile class="title" onclick={(event) => onView(event)} ondblclick={desktopPath ? openDownloadDirectory : undefined}>
+    <ClickableTile class="title" onclick={(event) => onView(event)} ondblclick={canOpenFolder ? openDownloadDirectory : undefined}>
         {#if multilang}
             <span class="multilang">
                 {extractUnicodeFlagFromTags(item.Tags.Value)}

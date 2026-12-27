@@ -1,5 +1,5 @@
 import { type MediaChild, MediaContainer } from './MediaPlugin';
-import { Manga } from './MangaPlugin';
+import { Manga, MangaPlugin } from './MangaPlugin';
 import type { MediaInfoTracker } from '../trackers/IMediaInfoTracker';
 import icon from '../../img/warning.webp';
 import { Exception, NotImplementedError } from '../Error';
@@ -58,7 +58,7 @@ export class Bookmark extends MediaContainer<MediaChild> {
         private tracker?: MediaInfoTracker,
         private infoID?: string
     ) {
-        super(mediaID, title, parent);
+        super(mediaID, parent instanceof MangaPlugin ? parent.NormalizeSeriesTitle(title) : title, parent);
         this.updated.Value = updated;
     }
 

@@ -12,7 +12,7 @@ it('follows a local image download from Downloading to Completed without resizin
     await page.waitForSelector('#queue-downloading');
     const result = await page.evaluate(async () => {
         const app = window.HakuNeko;
-        const site = app.PluginController.WebsitePlugins.find(s => s.Identifier === 'sheep-scanlations') as MangaPlugin;
+        const site = app.PluginController.WebsitePlugins.find(s => s.Identifier === 'magcomi') as MangaPlugin;
         const settings = app.SettingsManager.OpenScope();
         const directory = settings.Get<Directory>('media-directory');
         const format = settings.Get<Choice>('manga-export-format');
@@ -20,7 +20,13 @@ it('follows a local image download from Downloading to Completed without resizin
         const root = await navigator.storage.getDirectory();
         const folder = crypto.randomUUID();
         const manager = app.DownloadManager;
-        const chapter = site.CreateEntry(folder, 'Image series').CreateEntry('chapter', 'Chapter 1');
+        const series = '転生少女はまず一歩からはじめたい～魔物がいるとか聞いてない！～';
+        const first = '第1話「まず名前から」';
+        const legacy = `${series} - 原作：カヤ（「${series}」MFブックス刊）/漫画：岡村アユム/キャラクター原案：那流 / ${first}`;
+        const manga = site.CreateEntry(folder, legacy);
+        const chapter = manga.CreateEntry(folder, first);
+        const key = `${site.Identifier} :: ${folder}`;
+        manager.Policy.series[key] = { primary: 'old' };
         const gate = Promise.withResolvers<void>();
         const dialog = document.querySelector<HTMLElement>('#downloadmanager').closest<HTMLElement>('.bx--modal-container');
         const height = dialog.offsetHeight;
@@ -42,12 +48,60 @@ it('follows a local image download from Downloading to Completed without resizin
             while (!['completed', 'failed'].includes(task.Status.Value)) await frame();
             await frame();
             const remaining = dialog.querySelectorAll('.vpanel .task').length;
+            manager.Policy.series[key].alias = 'New folder';
+            dialog.querySelector<HTMLButtonElement>('#queue-session').click();
+            await frame();
+            const session = dialog.querySelector('.vpanel').textContent;
+            const previous = manager.Policy.warning;
+            manager.Policy.warning = `magcomi · ${'転生少女はまず一歩からはじめたい'.repeat(80)} · InvalidStateError: changed`;
+            manager.Policy.Changed.Value++;
+            await frame();
+            await frame();
+            const footer = dialog.querySelector<HTMLElement>('#downloadmanager footer');
+            const compact = footer.querySelector('[role=status]').textContent;
+            footer.querySelector<HTMLButtonElement>('button[aria-expanded]').click();
+            await frame();
+            const full = footer.textContent.includes(manager.Policy.warning) && footer.scrollWidth <= footer.clientWidth;
+            manager.Policy.warning = previous;
+            manager.Policy.Changed.Value++;
             dialog.querySelector<HTMLButtonElement>('#queue-completed').click();
             await frame();
-            return { active, remaining, completed: dialog.querySelector('.vpanel').textContent,
+            const completed = dialog.querySelector('.vpanel').textContent;
+            let copied: string;
+            const clipboard = navigator.clipboard;
+            const originalWrite = clipboard.writeText;
+            try {
+                clipboard.writeText = async text => { copied = text; };
+                dialog.querySelector<HTMLButtonElement>('.vpanel .copy-path').click();
+                await frame();
+                if (!dialog.querySelector('.destination [role=status]').textContent.includes('Path copied')) throw new Error('Copy feedback missing');
+                clipboard.writeText = async () => { throw new Error('Denied'); };
+                dialog.querySelector<HTMLButtonElement>('.vpanel .copy-path').click();
+                await frame();
+                if (!dialog.querySelector('.destination [role=status]').textContent.includes('Copy failed')) throw new Error('Missing copy failure');
+            } finally {
+                clipboard.writeText = originalWrite;
+            }
+            delete manager.Policy.series[key].alias;
+            const output = await (await directory.Value.getDirectoryHandle(series)).getDirectoryHandle(first);
+            const files = [];
+            for await (const name of output.keys()) files.push(name);
+            const special = app.DownloadDirectoryScanner.Path(manga.CreateEntry('other', '特別更新'));
+            const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('#downloadmanager > [role=tablist] button')];
+            tabs.find(button => button.textContent.trim() === 'Logs').click();
+            await frame();
+            const source = dialog.querySelector<HTMLSelectElement>('#log-source');
+            source.value = 'Filesystem';
+            source.dispatchEvent(new Event('change', { bubbles: true }));
+            await frame();
+            const paths = [...dialog.querySelectorAll('.fileentry code')].map(node => node.textContent);
+            tabs[0].click();
+            await frame();
+            return { active, remaining, session, compact, full, completed, copied, paths, files, special,
                 heightChange: dialog.offsetHeight - height, status: task.Status.Value };
         } finally {
             gate.resolve();
+            delete manager.Policy.series[key];
             await manager.Dequeue(...manager.Queue.Value.filter(job => job.Media === chapter));
             directory.Value = original.directory;
             format.Value = original.format;
@@ -55,8 +109,16 @@ it('follows a local image download from Downloading to Completed without resizin
         }
     });
     expect(result).toMatchObject({ status: 'completed', remaining: 0, heightChange: 0 });
-    expect(result.active).toContain('Image series');
-    expect(result.completed).toContain('Image series');
+    const title = '転生少女はまず一歩からはじめたい～魔物がいるとか聞いてない！～';
+    expect(result.active).toContain(title);
+    const written = `${title}/第1話「まず名前から」`;
+    expect(result.session).toContain(written);
+    expect(result.copied).toBe(written);
+    expect(result.special).toEqual([title, '特別更新']);
+    expect(result.files.sort()).toEqual(['1.png', '2.png', '3.png', '4.png', '5.png', '6.png']);
+    for (const file of result.files) expect(result.paths.filter(path => path === `${title}/第1話「まず名前から」/${file}`)).toHaveLength(2);
+    expect(result).toMatchObject({ compact: 'magcomi · InvalidStateError', full: true });
+    expect(result.completed).toContain(written);
 });
 
 it('downloads two bookmarked series to local storage, verifies them and skips both on repeat', { timeout: 20_000 }, async () => {
@@ -116,10 +178,18 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
                 Reflect.set(manga.Entries, 'Value', [chapter]);
                 bookmark.Update = async () => {};
             }
+            await tab('Library');
+            await choose('library-series', bookmarks[1].StorageKey);
+            const alias = dashboard.querySelector<HTMLInputElement>('#folder-alias');
+            alias.value = 'Second series';
+            alias.dispatchEvent(new Event('change', { bubbles: true }));
+            await tab('Queue');
             const all = [...document.querySelectorAll<HTMLButtonElement>('.headingrow button')].find(button => button.textContent.trim() === 'Download ALL series');
             if (!all || all.disabled) throw new Error('Download ALL series button unavailable');
             const report = app.AutoDownloadScheduler.Report;
-            const first = await new Promise<typeof report.Value>(resolve => {
+            const gate = Promise.withResolvers<void>();
+            bookmarks[0].Update = () => gate.promise;
+            const scanning = new Promise<typeof report.Value>(resolve => {
                 const done = (value: typeof report.Value) => {
                     if (value.finished) {
                         report.Unsubscribe(done);
@@ -129,6 +199,17 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
                 report.Subscribe(done);
                 all.click();
             });
+            await tab('Scanning');
+            while (!dashboard.querySelector('.scanrow') && !report.Value.finished) await new Promise(requestAnimationFrame);
+            const seriesScanned = dashboard.querySelector('.scanrow')?.textContent;
+            gate.resolve();
+            const first = await scanning;
+            if (!seriesScanned?.includes('test-one')) throw new Error(`Missing scan row: ${seriesScanned}`);
+            await tab('Logs');
+            if (!dashboard.querySelector('input[type=search]')) throw new Error('Missing log filters');
+            await tab('Settings');
+            if (!dashboard.textContent.includes('Concurrent scans')) throw new Error('Missing scan limit');
+            await tab('Queue');
             const tasks = app.DownloadManager.Queue.Value.filter(t => t.Media.Parent.Identifier.startsWith('test-'));
             await Promise.all(tasks.map(task => new Promise<void>(resolve => {
                 const done = () => {
@@ -141,6 +222,10 @@ it('downloads two bookmarked series to local storage, verifies them and skips bo
                 done();
             })));
             const status = tasks.map(t => [t.Status.Value, ...t.Errors.Value.map(e => e.message)]);
+            await tab('Completed');
+            const completed = dashboard.querySelector('.vpanel').textContent;
+            if (!completed.includes('test-two') || !completed.includes('Folder alias: Second series')
+                || !completed.includes('Second series/Chapter 1.cbz')) throw new Error(`Missing archive alias or path: ${completed}`);
             await app.AutoDownloadScheduler.Run('verify');
             const findings = [...app.DownloadDirectoryScanner.findings];
             const second = await app.AutoDownloadScheduler.CheckAndDownload();

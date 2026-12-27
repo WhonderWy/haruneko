@@ -41,6 +41,6 @@ export class ComicBookArchiveExporter extends MangaExporter {
 
         const blob = await zip.generateAsync({ type: 'blob' });
         await verifyArchive(blob, sourceFileList.size);
-        await writeOutput(targetDirectory, SanitizeFileName(chapterTitle + '.cbz'), blob);
+        await writeOutput(targetDirectory, SanitizeFileName(chapterTitle + '.cbz'), blob, this.trace);
     }
 }

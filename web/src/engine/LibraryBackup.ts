@@ -36,7 +36,7 @@ function validate(data: Backup) {
     if (data?.version !== 1 || !Array.isArray(data.bookmarks) || !Array.isArray(data.history)
         || ![data.settings, data.policy, data.flags, data.series, data.sites].every(record)) throw new Error('Invalid library backup');
     const p = data.policy;
-    if (!integer(p.parallel, 1, 8) || !integer(p.writes ?? defaults.writes, 1, 8)
+    if (!integer(p.parallel, 1, 8) || !integer(p.scans ?? p.parallel, 1, 8) || !integer(p.writes ?? defaults.writes, 1, 8)
         || !integer(p.kib, 0, 1000000) || !integer(p.reserve, 0, 10000000)
         || !integer(p.start, 0, 23) || !integer(p.end, 0, 23) || !integer(p.threshold, 1, 100)
         || !integer(p.recoveryHours, 1, 720) || !integer(p.retentionDays, 0, 3650)
@@ -111,6 +111,7 @@ export class LibraryBackup {
                 setting.Deserialize(value);
             }
         }
+        parsed.policy.scans ??= parsed.policy.parallel;
         for (const key of Object.keys(defaults)) this.policy.settings[key] = parsed.policy[key] ?? defaults[key];
         Object.assign(this.policy.sites, parsed.sites);
         this.policy.history = parsed.history.slice(0, 1000);

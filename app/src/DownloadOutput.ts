@@ -10,6 +10,20 @@ export function outputPath(root: string, segments: string[]) {
     return path.join(root, ...segments);
 }
 
+// Only hand directories to the desktop opener. In particular, opening an
+// archive should never launch the associated application or execute a file.
+export async function outputFolder(root: string, segments: string[]) {
+    const output = outputPath(root, segments);
+    const info = await lstat(output);
+    if (!info.isDirectory() && !info.isFile()) throw new Error('Invalid download target');
+    const folder = await realpath(info.isDirectory() ? output : path.dirname(output));
+    const relative = path.relative(await realpath(root), folder);
+    if (path.isAbsolute(relative) || relative.split(path.sep)[0] === '..' || !(await lstat(folder)).isDirectory()) {
+        throw new Error('Invalid download folder');
+    }
+    return folder;
+}
+
 // Verify the transient, randomly named file created through the user's
 // directory handle. Never accept arbitrary filenames or follow symlinks.
 export async function verifyFolder(root: string, marker: string) {

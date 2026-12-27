@@ -21,6 +21,9 @@ export class DownloadQueue {
     active = $state.raw<DownloadTask[]>([]);
     readonly current = $derived(this.active[0]);
     readonly completed = $derived(this.groups.filter(group => group.counts.completed));
+    readonly session = $derived(this.completed.flatMap(group => group.completed)
+        .filter(job => job.CompletedAt !== undefined).sort((a, b) => b.CompletedAt - a.CompletedAt));
+    waiting = $state(0);
     private readonly running = new Set<DownloadTask>();
     private readonly tracked = new Map<DownloadTask, { status: Status; group: QueueGroup }>();
     private readonly queue = HakuNeko.DownloadManager.Queue;
@@ -48,17 +51,26 @@ export class DownloadQueue {
             group.counts[status]++;
             totals[status]++;
             if (status === Status.Downloading || status === Status.Processing) this.running.add(job);
-            if (!removed.delete(job)) job.Status.Subscribe(this.Update);
+            if (!removed.delete(job)) {
+                job.Status.Subscribe(this.Update);
+                job.WaitingToSave.Subscribe(this.UpdateWaiting);
+            }
             this.tracked.set(job, { status, group });
         }
         for (const job of removed) {
             job.Status.Unsubscribe(this.Update);
+            job.WaitingToSave.Unsubscribe(this.UpdateWaiting);
             this.tracked.delete(job);
         }
         this.total = jobs.length;
         this.counts = totals;
         this.groups = [...groups.values()];
         this.active = [...this.running];
+        this.UpdateWaiting();
+    };
+
+    private UpdateWaiting = () => {
+        this.waiting = [...this.running].filter(task => task.WaitingToSave.Value).length;
     };
 
     private Update = (status: Status, job: DownloadTask) => {
@@ -74,10 +86,14 @@ export class DownloadQueue {
         if (status === Status.Downloading || status === Status.Processing) this.running.add(job);
         else this.running.delete(job);
         this.active = [...this.running];
+        this.UpdateWaiting();
     };
 
     Destroy() {
         this.queue.Unsubscribe(this.Rebuild);
-        for (const job of this.tracked.keys()) job.Status.Unsubscribe(this.Update);
+        for (const job of this.tracked.keys()) {
+            job.Status.Unsubscribe(this.Update);
+            job.WaitingToSave.Unsubscribe(this.UpdateWaiting);
+        }
     }
 }

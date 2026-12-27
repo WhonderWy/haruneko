@@ -14,7 +14,12 @@ import { SetInterval, ClearInterval } from './BackgroundTimers';
 import { Observable } from './Observable';
 
 type Mode = 'automatic' | 'check' | 'all' | 'verify' | 'recovered';
+type ScanRow = {
+    site: string; website: string; series: string; stage: string;
+    total: number; inspected: number; found: number; queued: number;
+};
 type Report = QueueResult & {
+    active: ScanRow[];
     mode: Mode; total: number; checked: number; failed: number; skippedSeries: number;
     found: number; current: string; finished?: number; error?: string; cancelled?: boolean;
     details: { site: string; series: string; chapter?: string; reason: string; text?: string; indicator?: string; url?: string; inferred?: string }[];
@@ -106,18 +111,19 @@ export class AutoDownloadScheduler {
     public get Busy() { return !!this.Report.Value && !this.Report.Value.finished; }
     private readonly reserved = new Set<string>();
     private readonly scanning = new Map<string, Bookmark>();
-    private waiting?: PromiseWithResolvers<void>;
-
-    private readonly Wake = () => {
-        this.waiting?.resolve();
-        this.waiting = undefined;
+    private dispatch?: () => void;
+    private readonly Backends = () => {
+        const keys = new Set<unknown>();
+        for (const item of this.scanning.values()) {
+            if (item.Parent instanceof MangaPlugin) for (const key of item.Parent.BackendKeys) keys.add(key);
+        }
+        return keys;
     };
 
     public Cancel() {
         this.cancelled = true;
         // An in-flight update must still finish before its website can download.
         for (const site of this.reserved) if (!this.scanning.has(site)) this.reserved.delete(site);
-        this.Wake();
         this.manager.Process();
     }
     public CheckAndDownload() { return this.Run('all'); }
@@ -141,9 +147,12 @@ export class AutoDownloadScheduler {
     public async Run(mode: Mode) {
         if (this.Busy) return;
         this.cancelled = false;
-        const report: Report = { mode, total: 0, checked: 0, failed: 0, skippedSeries: 0, found: 0, current: '', accepted: 0, skipped: {}, details: [] };
-        for (const bookmark of this.bookmarks.Entries.Value) this.reserved.add(bookmark.Parent.Identifier);
-        const ready = this.manager.BeginScan(this.reserved, mode === 'all', this.Wake);
+        const report: Report = { mode, total: 0, checked: 0, failed: 0, skippedSeries: 0, found: 0, current: '', accepted: 0, skipped: {}, details: [], active: [] };
+        for (const bookmark of this.bookmarks.Entries.Value) {
+            this.reserved.add(bookmark.Parent.Identifier);
+            if (this.reserved.size >= this.manager.Policy.settings.scans) break;
+        }
+        const ready = this.manager.BeginScan(this.reserved, mode === 'all', () => this.dispatch?.(), this.Backends);
         report.current = this.reserved.size && [...this.reserved].every(site => this.manager.HasActive(site))
             ? 'Waiting for active downloads to finish' : 'Preparing scan';
         this.Report.Value = { ...report };
@@ -157,11 +166,6 @@ export class AutoDownloadScheduler {
             if (this.cancelled) return report;
             const failures = Map.groupBy(this.manager.Failures, entry => `${entry.failure.site} :: ${entry.failure.series}`);
             const bookmarks = this.bookmarks.Entries.Value.filter(b => !recovered || failures.get(b.StorageKey)?.some(entry => this.manager.Recovered(entry.key)));
-            this.reserved.clear();
-            for (const bookmark of bookmarks) this.reserved.add(bookmark.Parent.Identifier);
-            this.manager.Process();
-            if (!check && !automatic) await this.scanner.Directory.EnsureAccess();
-            if (this.cancelled) return report;
             report.total = bookmarks.length;
             const linked = new Set(bookmarks.map(b => policy.series[b.StorageKey]?.primary).filter(Boolean));
             // Prefer an affected chapter or a new parser. If no test was possible
@@ -180,17 +184,20 @@ export class AutoDownloadScheduler {
                 report, failures, linked, claimed: new Set(), paths: new Set(), testing: new Set(),
                 admissions: new Map(), mode, automatic, check, verify, recovered
             };
+            if (!check && !automatic) await this.scanner.Directory.EnsureAccess();
+            if (this.cancelled) return report;
             if (verify) await (ctx.scan = this.scanner.Scan());
-            await this.RunPool(bookmarks, Math.max(1, policy.settings.parallel), ctx);
+            await this.RunPool(bookmarks, ctx);
         } catch (error) {
             report.error = String(error);
+            await policy.Log({ site: '', series: '', chapter: '', result: 'scan error', detail: report.error });
         } finally {
             report.cancelled = this.cancelled;
             report.finished = Date.now();
             report.current = '';
             if (mode === 'all') this.LastAll = report;
             this.reserved.clear();
-            this.Wake();
+            this.dispatch = undefined;
             this.manager.EndScan();
             this.Report.Value = { ...report };
             await policy.Save();
@@ -198,7 +205,7 @@ export class AutoDownloadScheduler {
         return report;
     }
 
-    private async ProcessBookmark(bookmark: Bookmark, ctx: ScanContext): Promise<void> {
+    private async ProcessBookmark(bookmark: Bookmark, ctx: ScanContext, row: ScanRow): Promise<void> {
         const { report, failures, linked, claimed, paths, testing, mode, automatic, check, verify, recovered } = ctx;
         const policy = this.manager.Policy;
         if (this.cancelled) return;
@@ -253,6 +260,7 @@ export class AutoDownloadScheduler {
         if (!check) await (ctx.scan ??= this.scanner.Scan());
         if (this.cancelled) return;
         report.current = bookmark.Title;
+        row.stage = 'Fetching chapters';
         this.Report.Value = { ...report };
         if (!policy.CanStart(site, mediaProbe ? 'media' : 'list')) {
             detail('awaiting website recovery');
@@ -279,8 +287,11 @@ export class AutoDownloadScheduler {
         delete pref.listFailures;
         delete pref.retryListAt;
         try {
+            row.stage = 'Checking chapters';
+            this.Report.Value = { ...report };
             await this.flags.LoadContainerFlags(bookmark);
             const entries = bookmark.Entries.Value.filter((item): item is Chapter => item instanceof Chapter);
+            row.total = entries.length;
             await this.manager.RefreshChapters(entries);
             this.manager.LearnFromEntries(entries);
             const byId = new Map(entries.map(chapter => [chapter.Identifier, chapter]));
@@ -315,8 +326,12 @@ export class AutoDownloadScheduler {
                 for (const chapter of entries) {
                     const restriction = this.manager.Restriction(chapter);
                     if (restriction) skip(restriction, chapter);
-                    else if (unseen.has(chapter)) report.found++;
+                    else if (unseen.has(chapter)) {
+                        report.found++;
+                        row.found++;
+                    }
                 }
+                row.inspected = entries.length;
                 report.checked++;
                 pref.checked = Date.now();
                 return;
@@ -324,8 +339,10 @@ export class AutoDownloadScheduler {
             if (verify) this.scanner.Gaps(entries);
             const candidates: Chapter[] = [];
             const reservations = new Map<Chapter, { path: string; alias: string }>();
-            for (const chapter of entries) {
+            for (const [index, chapter] of entries.entries()) {
                 if (this.cancelled) break;
+                row.inspected = index;
+                if (index % 20 === 0) this.Report.Value = { ...report };
                 const key = downloadKey(chapter);
                 if (recovered && (!this.manager.Recovered(key) || chapter.Access !== 'viewable')) continue;
                 const restriction = this.manager.Restriction(chapter);
@@ -350,8 +367,12 @@ export class AutoDownloadScheduler {
                 }
                 reservations.set(chapter, { path, alias });
                 candidates.push(chapter);
+                row.found++;
             }
             if (this.cancelled) return;
+            row.inspected = entries.length;
+            row.stage = candidates.length ? 'Queuing chapters' : 'Checked';
+            this.Report.Value = { ...report };
             report.found += candidates.length;
             if (candidates.length) ctx.admissions.set(bookmark, async () => {
                 try {
@@ -372,11 +393,13 @@ export class AutoDownloadScheduler {
                     });
                     if (!recovered) pref.checked = Date.now();
                     report.accepted += result.accepted;
+                    row.queued = result.accepted;
                     for (const [reason, count] of Object.entries(result.skipped)) report.skipped[reason] = (report.skipped[reason] ?? 0) + count;
                 } catch (error) {
                     report.checked--;
                     report.failed++;
                     detail(`queue error: ${error}`);
+                    await policy.Log({ site, series: bookmark.Title, chapter: '', result: 'queue error', detail: String(error) });
                 }
             });
             report.checked++;
@@ -389,9 +412,8 @@ export class AutoDownloadScheduler {
 
     }
 
-    private async RunPool(items: Bookmark[], limit: number, ctx: ScanContext) {
+    private async RunPool(items: Bookmark[], ctx: ScanContext) {
         const pending = items.slice();
-        const remaining = Map.groupBy(items, item => item.Parent.Identifier);
         // Snapshot source ordering. Only an alternative has to wait for a
         // higher-priority source; a slow alternative cannot hold up its primary.
         const sources = new Map<Bookmark, Bookmark[]>();
@@ -412,50 +434,74 @@ export class AutoDownloadScheduler {
                 group.shift();
             }
         };
-        const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-            while (pending.length && !this.cancelled) {
-                const index = pending.findIndex(item => {
+        const { report } = ctx;
+        const done = Promise.withResolvers<void>();
+        const run = async (item: Bookmark, row: ScanRow) => {
+            try {
+                await this.ProcessBookmark(item, ctx, row);
+            } catch (error) {
+                report.failed++;
+                report.details.push({ site: row.site, series: item.Title, reason: String(error) });
+            }
+            try {
+                await admit(item);
+            } finally {
+                this.scanning.delete(row.site);
+                report.active = report.active.filter(active => active !== row);
+                report.current = report.active[0]?.series ?? '';
+                this.manager.Process();
+                this.Report.Value = { ...report };
+            }
+        };
+        // Process calls this synchronously before starting downloads. Reserve
+        // only actual scan slots, including slots waiting for a site to drain.
+        let initial = true;
+        this.dispatch = () => {
+            this.reserved.clear();
+            for (const site of this.scanning.keys()) this.reserved.add(site);
+            const limit = this.manager.Policy.settings.scans;
+            // On Download ALL, keep eligible download sites free
+            // when other bookmarks can fill the initial scan slots.
+            const queued = initial ? this.manager.QueuedSites() : undefined;
+            initial = false;
+            while (!this.cancelled && pending.length && this.scanning.size < limit) {
+                const busy = this.Backends();
+                for (const key of this.manager.ActiveBackends()) busy.add(key);
+                let index = -1;
+                let best = Infinity;
+                for (const [i, item] of pending.entries()) {
                     const site = item.Parent.Identifier;
-                    return !this.scanning.has(site) && !this.manager.HasActive(site);
-                });
-                if (index < 0) {
-                    // No worker is tied to a particular busy site. Wake when
-                    // any site finishes its last download or current scan.
-                    const waiting = this.waiting ??= Promise.withResolvers<void>();
-                    if (!this.scanning.size) {
-                        ctx.report.current = 'Waiting for active downloads to finish';
-                        this.Report.Value = { ...ctx.report };
+                    if (this.scanning.has(site) || this.manager.HasActive(site)) continue;
+                    const shared = item.Parent instanceof MangaPlugin && item.Parent.BackendKeys.some(key => busy.has(key));
+                    const cost = (queued?.has(site) ? 2 : 0) + Number(shared);
+                    if (cost < best) {
+                        index = i;
+                        best = cost;
+                        if (!cost) break;
                     }
-                    await waiting.promise;
-                    continue;
+                }
+                if (index < 0) {
+                    for (const item of pending) {
+                        this.reserved.add(item.Parent.Identifier);
+                        if (this.reserved.size >= limit) break;
+                    }
+                    if (!this.scanning.size) report.current = 'Waiting for active downloads to finish';
+                    break;
                 }
                 const [item] = pending.splice(index, 1);
                 const site = item.Parent.Identifier;
+                const row: ScanRow = { site, website: item.Parent.Title, series: item.Title, stage: 'Preparing scan',
+                    total: 0, inspected: 0, found: 0, queued: 0 };
+                this.reserved.add(site);
                 this.scanning.set(site, item);
-                try {
-                    try {
-                        await this.ProcessBookmark(item, ctx);
-                    } catch (error) {
-                        ctx.report.failed++;
-                        ctx.report.details.push({ site, series: item.Title, reason: String(error) });
-                    }
-                    await admit(item);
-                } finally {
-                    this.scanning.delete(site);
-                    const siteQueue = remaining.get(site);
-                    siteQueue.shift();
-                    if (!siteQueue.length || this.cancelled) {
-                        this.reserved.delete(site);
-                        this.manager.Process();
-                    }
-                    this.Wake();
-                    ctx.report.current = this.scanning.values().next().value?.Title ?? '';
-                    this.Report.Value = { ...ctx.report };
-                }
+                report.active = [...report.active, row];
+                this.Report.Value = { ...report };
+                void run(item, row);
             }
-        });
-        const failed = (await Promise.allSettled(workers)).find(worker => worker.status === 'rejected');
-        if (failed) throw failed.reason;
+            if (!this.scanning.size && (this.cancelled || !pending.length)) done.resolve();
+        };
+        this.manager.Process();
+        await done.promise;
     }
 
     public async RemoveRead() {
