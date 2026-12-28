@@ -96,6 +96,7 @@ export type WebsitePolicy = {
 };
 export type HistoryItem = { time: number; site: string; series: string; chapter: string; result: string; detail?: string; url?: string };
 export const defaults = {
+    chapterWait: defaultChapterWait,
     parallel: 1, scans: 1, writes: 1, kib: 0, reserve: 0, start: 0, end: 0, threshold: 3, recoveryHours: 24,
     paused: false, retentionDays: 0, unavailableAfter: 3, reviewAfter: 5
 };
@@ -104,7 +105,7 @@ export class DownloadPolicy {
     readonly deferred: Record<string, { mode: 'check' | 'all' | 'automatic'; at: number; title: string; site: string }> = Object.create(null);
     readonly Changed = new Observable(0);
     readonly Ready: Promise<void>;
-    readonly settings = { ...defaults };
+    readonly settings = { ...defaults, chapterWait: { ...defaultChapterWait } };
     readonly sites: Record<string, WebsitePolicy> = Object.create(null);
     readonly series: Record<string, SeriesPolicy> = Object.create(null);
     history: HistoryItem[] = [];
@@ -121,6 +122,10 @@ export class DownloadPolicy {
 
     constructor(private storage: StorageController) {
         this.Ready = this.Load();
+    }
+
+    ChapterWait(id: string) {
+        return this.sites[id]?.chapterWait ?? this.settings.chapterWait;
     }
 
     private async Load() {

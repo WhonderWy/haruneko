@@ -85,12 +85,27 @@ describe('download policies', () => {
         expect(chapterDelay({ mode: 'flat', min: 0, max: 50 })).toBe(0);
     });
 
+    it('inherits the saved global wait unless a website explicitly overrides it', async () => {
+        const { manager, db } = await fixture();
+        const policy = manager.Policy;
+        expect(policy.ChapterWait('site')).toEqual({ mode: 'random', min: 200, max: 500 });
+        policy.Site('site').parallel = 2;
+        policy.Site('other').chapterWait = { mode: 'flat', min: 0, max: 0 };
+        policy.settings.chapterWait = { mode: 'random', min: 700, max: 900 };
+        await policy.Save();
+        const restored = (await fixture(db)).manager.Policy;
+        expect(restored.ChapterWait('site')).toEqual(policy.settings.chapterWait);
+        expect(restored.ChapterWait('other').min).toBe(0);
+        restored.Site('other').chapterWait = undefined;
+        expect(restored.ChapterWait('other')).toEqual(policy.settings.chapterWait);
+    });
+
     it('paces only the same website, doubles up to the cap and resets after draining', async () => {
         const { manager, db } = await fixture();
         const wait = { mode: 'progressive', min: 100, max: 250 } as const;
-        manager.Policy.Site('site').chapterWait = wait;
+        manager.Policy.settings.chapterWait = wait;
         await manager.Policy.Save();
-        expect((await fixture(db)).manager.Policy.Site('site').chapterWait).toEqual(wait);
+        expect((await fixture(db)).manager.Policy.ChapterWait('site')).toEqual(wait);
         vi.useFakeTimers();
         vi.spyOn(timers, 'SetTimeout').mockImplementation(async (callback, ms) => {
             setTimeout(callback, ms);
@@ -1630,15 +1645,19 @@ describe('library backups', () => {
         const settings = { OpenScope: () => ({ Get: vi.fn() }) } as unknown as SettingsManager;
         const backup = new LibraryBackup(db, bookmarks, settings, manager.Policy, flags);
         const data = {
-            version: 1, bookmarks: [], history: [], policy: defaults, settings: {}, flags: { series: [] },
+            version: 1, bookmarks: [], history: [], policy: structuredClone(defaults), settings: {}, flags: { series: [] },
             sites: { site: { parallel: 999 } }, series: { series: { page: 7 } }
         };
         vi.spyOn(InteractiveFileContentProvider.prototype, 'LoadFile').mockImplementation(async () => new Blob([JSON.stringify(data)]));
         await expect(backup.Restore()).rejects.toThrow('Invalid website preference');
         expect(bookmarks.Merge).not.toHaveBeenCalled();
         data.sites.site.parallel = 2;
+        data.policy.chapterWait.max = 100;
+        await expect(backup.Restore()).rejects.toThrow('Invalid download preference');
+        data.policy.chapterWait.max = 800;
         manager.Policy.storagePause = 'Downloads paused: disk full';
         await backup.Restore();
+        expect(manager.Policy.ChapterWait('site').max).toBe(800);
         expect(manager.Policy.settings.paused).toBe(true);
         expect(manager.Policy.storagePause).toContain('disk full');
         expect(flags.LoadContainerFlags).toHaveBeenCalledWith(bookmark);

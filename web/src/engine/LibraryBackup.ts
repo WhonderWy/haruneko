@@ -1,4 +1,4 @@
-import { defaults, type DownloadPolicy, type HistoryItem, type SeriesPolicy, type WebsitePolicy } from './DownloadPolicy';
+import { defaults, maxChapterWait, type ChapterWait, type DownloadPolicy, type HistoryItem, type SeriesPolicy, type WebsitePolicy } from './DownloadPolicy';
 import { InteractiveFileContentProvider } from './InteractiveFileContentProvider';
 import { validRules } from './ChapterIndicators';
 import { validSchedule } from './UpdateSchedule';
@@ -37,6 +37,11 @@ function fields(value: object, strings: string[], numbers: string[], booleans: s
         && booleans.every(key => value[key] === undefined || typeof value[key] === 'boolean');
 }
 
+function validWait(wait?: ChapterWait) {
+    return wait === undefined || !!wait && ['flat', 'random', 'progressive'].includes(wait.mode)
+        && integer(wait.min, 0, maxChapterWait) && integer(wait.max, wait.min, maxChapterWait);
+}
+
 // Validate the entire file before writing any bookmarks or changing the running queue.
 function validate(data: Backup) {
     if (data?.version !== 1 || !Array.isArray(data.bookmarks) || !Array.isArray(data.history)
@@ -47,10 +52,10 @@ function validate(data: Backup) {
         || !integer(p.start, 0, 23) || !integer(p.end, 0, 23) || !integer(p.threshold, 1, 100)
         || !integer(p.recoveryHours, 1, 720) || !integer(p.retentionDays, 0, 3650)
         || !integer(p.unavailableAfter ?? 3, 1, 100) || !integer(p.reviewAfter ?? 5, 1, 100)
-        || typeof p.paused !== 'boolean') throw new Error('Invalid download preference');
+        || !validWait(p.chapterWait) || typeof p.paused !== 'boolean') throw new Error('Invalid download preference');
     for (const site of Object.values(data.sites)) {
         if (!fields(site, [], ['limitedUntil'], ['paused', 'manual', 'sequential'])
-            || !validSchedule(site.update) || site.indicators !== undefined && !validRules(site.indicators)
+            || !validWait(site.chapterWait) || !validSchedule(site.update) || site.indicators !== undefined && !validRules(site.indicators)
             || !integer(site.cooldown ?? 0, 0, 365) || !integer(site.parallel ?? 1, 1, 8)) throw new Error('Invalid website preference');
         for (const health of [site.list, site.media]) {
             if (health !== undefined && !fields(health, ['reason', 'firstSeries'], ['until', 'since', 'success', 'failures', 'suspendedAt', 'recovered'], ['multiple'])) throw new Error('Invalid website history');

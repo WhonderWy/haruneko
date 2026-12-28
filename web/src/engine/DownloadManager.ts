@@ -2,7 +2,7 @@ import { DownloadTask, Status } from './DownloadTask';
 import { chapterPageUrl, indicator, rowSignature, type ChapterRow, matchRow } from './ChapterIndicators';
 import { DownloadPages } from './DownloadPages';
 import { FilesystemLog } from './exporters/FilesystemLog';
-import { chapterDelay, classify, Day, defaultChapterWait, DownloadPolicy, inWindow, seriesKey, type ChapterWait } from './DownloadPolicy';
+import { chapterDelay, classify, Day, DownloadPolicy, inWindow, seriesKey, type ChapterWait } from './DownloadPolicy';
 import { assess, failureRecord, isRestricted, recordOutcome, type Assessment, type Failure } from './DownloadRecovery';
 import { ObservableArray, type IObservable } from './Observable';
 import { Chapter, type ChapterAccess, MangaPlugin } from './providers/MangaPlugin';
@@ -575,7 +575,7 @@ export class DownloadManager {
     private WaitAfterChapter(task: DownloadTask) {
         if (task.Status.Value === Status.Paused) return;
         const id = this.Site(task);
-        const config = this.Policy.sites[id]?.chapterWait ?? defaultChapterWait;
+        const config = this.Policy.ChapterWait(id);
         const previous = this.chapterWaits.get(id);
         const delay = chapterDelay(config, previous?.config === config ? previous.delay : undefined);
         const until = Math.max(previous?.until ?? 0, Date.now() + delay);
@@ -588,7 +588,7 @@ export class DownloadManager {
         if (task.Status.Value !== Status.Queued || this.scan?.sites.has(id) || site?.paused || site?.limitedUntil > Date.now()) return false;
         if (this.clearing.has(downloadKey(task.Media))) return false;
         const wait = this.chapterWaits.get(id);
-        if (wait && wait.config !== (site?.chapterWait ?? defaultChapterWait)) this.chapterWaits.delete(id);
+        if (wait && wait.config !== this.Policy.ChapterWait(id)) this.chapterWaits.delete(id);
         else if (wait && task.Media instanceof Chapter) {
             const remaining = wait.until - Date.now();
             if (remaining > 0) {

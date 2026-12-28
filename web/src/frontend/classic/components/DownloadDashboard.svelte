@@ -14,6 +14,7 @@
     import UpdateScheduleEditor from './UpdateScheduleEditor.svelte';
     import IndicatorInspector from './IndicatorInspector.svelte';
     import SettingsModal from './settings/SettingsModal.svelte';
+    import ChapterWaitEditor from './ChapterWaitEditor.svelte';
     import { UiState } from '../stores/UiState.svelte';
 
     function shouldFilterItem(item: { text: string }, value: string) {
@@ -342,6 +343,12 @@
                     schedule.Value = e.currentTarget.checked;
                     save();
                 }} /></label>
+            </div>
+            <div class="span2">
+                <ChapterWaitEditor wait={settings.chapterWait} save={wait => {
+                    policy.settings.chapterWait = wait;
+                    save();
+                }} />
             </div>
             {#each controls as [key, label, min, max]}
                 <label class="field" title={controlTitles[key]}><span>{label}</span><input class="narrow" type="number" {min} {max} required value={settings[key]} onchange={e => {
