@@ -11,6 +11,7 @@
     import { FetchWindowScreenshot } from '../../../engine/platform/FetchProvider';
     import { ComboBox } from 'carbon-components-svelte';
     import DownloadPages from './DownloadPages.svelte';
+    import UpdateScheduleEditor from './UpdateScheduleEditor.svelte';
     import IndicatorInspector from './IndicatorInspector.svelte';
     import SettingsModal from './settings/SettingsModal.svelte';
     import { UiState } from '../stores/UiState.svelte';
@@ -29,8 +30,8 @@
     const defaultDays = scope.Get<Numeric>(Key.DownloadScheduleInterval);
     const { Path: path, Directory: folder } = HakuNeko.MediaFolder;
     const command = scope.Get<Text>(Key.PostCommand);
-    let { tab, failures, revision, report, counts, onTab }: {
-        tab: string; failures: typeof manager.Failures; revision: number;
+    let { tab, failures, revision, report, counts, now, onTab }: {
+        tab: string; failures: typeof manager.Failures; revision: number; now: number;
         report: typeof auto.Report.Value; counts: DownloadQueue['counts']; onTab: (tab: string) => void;
     } = $props();
     let screenshots = $state<Record<string, string>>({});
@@ -135,7 +136,10 @@
     });
     const snapshot = $derived({
         revision, refresh, report, path: path.Value, folder: folder.Value?.name, next: selected && auto.NextCheck(selected),
-        pref: { ...policy.series[series] }, findings: library.findings, repair: library.repairs.length, expired: library.expired.length
+        pref: { ...policy.series[series] }, websiteUpdate: selected && policy.sites[selected.Parent.Identifier]?.update,
+        times: selected && policy.history.filter(row => row.result === 'completed' && row.site === selected.Parent.Identifier
+            && row.series === selected.Title).map(row => row.time),
+        findings: library.findings, repair: library.repairs.length, expired: library.expired.length
     });
     const history = $derived.by(() => {
         if (tab !== 'Logs' || logSource !== 'History') return [];
@@ -461,6 +465,8 @@
                 </label>
                 <button class="dm-btn span2" title="Migrates the bookmark — cadence and history carry over to the replacement." disabled={!target || busy} onclick={() => act(migrate)}>Migrate bookmark</button>
             </div>
+            <UpdateScheduleEditor value={pref.update} inherited={snapshot.websiteUpdate} times={snapshot.times} {now}
+                save={update => { configure({ update }); auto.Reschedule(); }} />
         {/if}
         <div class="actions">
             <button class="dm-btn" title="Re-queues missing or incomplete files — the library is whole again without manual hunting." disabled={busy || !snapshot.repair} onclick={() => act(async () => {

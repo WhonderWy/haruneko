@@ -13,6 +13,8 @@
     import UpdateNow from 'carbon-icons-svelte/lib/UpdateNow.svelte';
     import CopyLink from 'carbon-icons-svelte/lib/CopyLink.svelte';
     import DocumentImport from 'carbon-icons-svelte/lib/DocumentImport.svelte';
+    import FolderOpen from 'carbon-icons-svelte/lib/FolderOpen.svelte';
+    import { MangaPlugin } from '../../../engine/providers/MangaPlugin';
     import type {
         ComboBoxItem,
     } from 'carbon-components-svelte/src/ComboBox/ComboBox.svelte';
@@ -91,6 +93,22 @@
     let mediaNameFilter = $state('');
 
     let filteredmedias: MediaContainer<MediaChild>[] = $state([]);
+    let openingFolders = $state(false);
+    async function openFolders() {
+        openingFolders = true;
+        try {
+            const scanner = HakuNeko.DownloadDirectoryScanner;
+            const series = filteredmedias.filter(item => item.Parent instanceof MangaPlugin);
+            await scanner.Directory.EnsureAccess();
+            const folders = await scanner.ExistingSeriesFolders(series);
+            if (!folders.length) return alert('No download folders found for the listed manga.');
+            await HakuNeko.MediaFolder.OpenFolders(folders, count => confirm(`Open ${count} download folders in your file manager?`));
+        } catch (error) {
+            alert(error?.message ?? error);
+        } finally {
+            openingFolders = false;
+        }
+    }
     $effect(() => {
         medias;
         filteredmedias = filterMedia(mediaNameFilter).sort((a, b) =>
@@ -225,6 +243,15 @@
 <div id="Media" transition:fade>
     <div id="MediaTitle">
         <h5>Media List</h5>
+        <Button
+            icon={FolderOpen}
+            size="small"
+            kind="ghost"
+            tooltipPosition="right"
+            iconDescription="Open all listed manga download folders"
+            disabled={openingFolders || !filteredmedias.length}
+            onclick={openFolders}
+        />
         <Button
             role="paste"
             icon={CopyLink}

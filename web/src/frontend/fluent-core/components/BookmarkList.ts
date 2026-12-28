@@ -52,7 +52,10 @@ const styles = css`
 const template = html<BookmarkList>`
     <div id="header">
         <div id="title">${model => model.Localization.Locale.Frontend_FluentCore_BookmarkList_Heading()}</div>
-        <button @click=${model => model.DownloadAll()}>Download ALL series</button>
+        <div>
+            <button @click=${model => model.Scan('check')}>Sync ALL series</button>
+            <button @click=${model => model.Scan('all')}>Download ALL series</button>
+        </div>
         <div class="hint">${model => model.filtered?.length ?? '┄'}／${model => model.Entries?.length ?? '┄'}</div>
     </div>
     <div id="searchcontrol">
@@ -62,8 +65,8 @@ const template = html<BookmarkList>`
 `;
 
 export class BookmarkList extends FASTElement {
-    public async DownloadAll() {
-        const report = await HakuNeko.AutoDownloadScheduler.CheckAndDownload();
+    public async Scan(mode: 'check' | 'all') {
+        const report = await HakuNeko.AutoDownloadScheduler.Run(mode);
         if (report?.error) alert(report.error);
     }
 

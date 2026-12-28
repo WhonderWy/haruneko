@@ -10,7 +10,8 @@ import type { BookmarkPlugin } from './providers/BookmarkPlugin';
 import type { ItemflagManager } from './ItemflagManager';
 import type { Check, Numeric, SettingsManager } from './SettingsManager';
 import { Key } from './SettingsGlobal';
-import { SetInterval, ClearInterval } from './BackgroundTimers';
+import { SetInterval, ClearInterval, SetTimeout, ClearTimeout } from './BackgroundTimers';
+import { defaultSchedule, updateTime } from './UpdateSchedule';
 import { Observable } from './Observable';
 
 type Mode = 'automatic' | 'check' | 'all' | 'verify' | 'recovered';
@@ -54,6 +55,8 @@ type ScanContext = {
     testing: Set<string>;
     scan?: Promise<void>;
     admissions: Map<Bookmark, () => Promise<void>>;
+    requested?: Set<string>;
+    retry: Set<string>;
     mode: Mode;
     automatic: boolean;
     check: boolean;
@@ -63,6 +66,8 @@ type ScanContext = {
 
 export class AutoDownloadScheduler {
     private timer?: number;
+    private wakeTimer?: Promise<number>;
+    private readonly retryAfter = new Map<string, number>();
     private running = false;
     private cancelled = false;
     readonly Report = new Observable<Report>(null);
@@ -127,6 +132,65 @@ export class AutoDownloadScheduler {
         this.manager.Process();
     }
     public CheckAndDownload() { return this.Run('all'); }
+
+    public RestoreDeferred() {
+        window.addEventListener('online', this.Wake);
+        document.addEventListener('resume', this.Wake);
+        this.Wake();
+    }
+
+    private Arm(delay = 0) {
+        void this.wakeTimer?.then(ClearTimeout);
+        this.wakeTimer = undefined;
+        const requests = Object.entries(this.manager.Policy.deferred);
+        if (!requests.length) return;
+        const now = Date.now();
+        const next = requests.reduce((min, [key, request]) => {
+            const at = Math.max(request.at, this.retryAfter.get(key) ?? 0);
+            return Math.min(min, at > now ? at - now : delay);
+        }, Infinity);
+        this.wakeTimer = SetTimeout(this.Wake, next);
+    }
+
+    private readonly Wake = () => {
+        if (this.Busy) return; // Run re-arms the timer on completion.
+        const policy = this.manager.Policy;
+        const { start, end } = policy.settings;
+        const now = Date.now();
+        const ready = Object.entries(policy.deferred).filter(([key, request]) =>
+            request.at <= now && (this.retryAfter.get(key) ?? 0) <= now && navigator.onLine !== false && !policy.Blocked(request.site)
+            && policy.series[key]?.cadence !== 'suspended'
+            && (request.mode !== 'automatic' || this.running && inWindow(new Date(now).getHours(), start, end)));
+        if (!ready.length) return this.Arm(60000);
+        const mode = ready[0][1].mode;
+        void this.Run(mode, new Set(ready.filter(([, request]) => request.mode === mode).map(([key]) => key)));
+    };
+
+    public RunNow(key: string) {
+        const request = this.manager.Policy.deferred[key];
+        if (request && !this.manager.Policy.Blocked(request.site) && this.manager.Policy.series[key]?.cadence !== 'suspended') {
+            return this.Run(request.mode, new Set([key]));
+        }
+    }
+
+    public CancelDeferred(key: string) {
+        delete this.manager.Policy.deferred[key];
+        this.retryAfter.delete(key);
+        this.Arm();
+        return this.manager.Policy.Save();
+    }
+
+    public Reschedule() {
+        const policy = this.manager.Policy;
+        const now = Date.now();
+        for (const [key, request] of Object.entries(policy.deferred)) {
+            if (request.at > now) {
+                request.at = updateTime(policy.series[key]?.update ?? policy.sites[request.site]?.update ?? defaultSchedule, now) ?? now;
+            }
+        }
+        this.Arm();
+        void policy.Save();
+    }
     public readonly checkAndDownload = this.CheckAndDownload;
     public readonly start = this.Start;
     public readonly stop = this.Stop;
@@ -137,6 +201,8 @@ export class AutoDownloadScheduler {
         const site = policy.sites[bookmark.Parent.Identifier];
         if (bookmark.IsOrphaned) return 'Website missing';
         if (pref.cadence === 'suspended' || site?.manual) return 'Suspended';
+        const request = policy.deferred[bookmark.StorageKey];
+        if (request) return `Scheduled · ${new Date(request.at).toLocaleString()}`;
         if (pref.cadence === 'completed') return 'Completed · manual checks only';
         if (!this.running) return 'Automatic checks disabled';
         const next = Math.max(site?.limitedUntil || 0, site?.list?.until || 0, site?.media?.until || 0,
@@ -144,15 +210,16 @@ export class AutoDownloadScheduler {
         return next <= Date.now() ? 'Due at next allowed check' : new Date(next).toLocaleString();
     }
 
-    public async Run(mode: Mode) {
+    public async Run(mode: Mode, requested?: Set<string>) {
         if (this.Busy) return;
         this.cancelled = false;
         const report: Report = { mode, total: 0, checked: 0, failed: 0, skippedSeries: 0, found: 0, current: '', accepted: 0, skipped: {}, details: [], active: [] };
         for (const bookmark of this.bookmarks.Entries.Value) {
+            if (requested && !requested.has(bookmark.StorageKey)) continue;
             this.reserved.add(bookmark.Parent.Identifier);
             if (this.reserved.size >= this.manager.Policy.settings.scans) break;
         }
-        const ready = this.manager.BeginScan(this.reserved, mode === 'all', () => this.dispatch?.(), this.Backends);
+        const ready = this.manager.BeginScan(this.reserved, mode === 'all' && !requested, () => this.dispatch?.(), this.Backends);
         report.current = this.reserved.size && [...this.reserved].every(site => this.manager.HasActive(site))
             ? 'Waiting for active downloads to finish' : 'Preparing scan';
         this.Report.Value = { ...report };
@@ -165,7 +232,26 @@ export class AutoDownloadScheduler {
             await Promise.all([ready, this.bookmarks.Ready]);
             if (this.cancelled) return report;
             const failures = Map.groupBy(this.manager.Failures, entry => `${entry.failure.site} :: ${entry.failure.series}`);
-            const bookmarks = this.bookmarks.Entries.Value.filter(b => !recovered || failures.get(b.StorageKey)?.some(entry => this.manager.Recovered(entry.key)));
+            const now = Date.now();
+            const bookmarks = this.bookmarks.Entries.Value.filter(b => {
+                const key = b.StorageKey;
+                if (requested) return requested.has(key) && policy.deferred[key]?.mode === mode;
+                if (recovered) return failures.get(key)?.some(entry => this.manager.Recovered(entry.key));
+                if (mode === 'verify') return true;
+                const site = b.Parent.Identifier;
+                const pref = policy.series[key] ?? {};
+                if (b.IsOrphaned || policy.Blocked(site) || pref.cadence === 'suspended'
+                    || automatic && !due(pref, this.settings.OpenScope().Get<Numeric>(Key.DownloadScheduleInterval).Value, now)) return true;
+                const pending = policy.deferred[key];
+                const at = pending?.at ?? updateTime(pref.update ?? policy.sites[site]?.update ?? defaultSchedule, now);
+                if (!at) return true;
+                if (!pending || mode === 'all' || pending.mode === 'automatic' && mode === 'check') {
+                    policy.deferred[key] = { mode, at, site, title: b.Title };
+                }
+                report.details.push({ site, series: b.Title, reason: `Scheduled · ${new Date(at).toLocaleString()}` });
+                return false;
+            });
+            if (Object.keys(policy.deferred).length) await policy.Save();
             report.total = bookmarks.length;
             const linked = new Set(bookmarks.map(b => policy.series[b.StorageKey]?.primary).filter(Boolean));
             // Prefer an affected chapter or a new parser. If no test was possible
@@ -182,12 +268,15 @@ export class AutoDownloadScheduler {
                 ? (policy.series[a.StorageKey]?.checked || 0) - (policy.series[b.StorageKey]?.checked || 0) : 0));
             const ctx: ScanContext = {
                 report, failures, linked, claimed: new Set(), paths: new Set(), testing: new Set(),
-                admissions: new Map(), mode, automatic, check, verify, recovered
+                admissions: new Map(), requested, retry: new Set(), mode, automatic, check, verify, recovered
             };
-            if (!check && !automatic) await this.scanner.Directory.EnsureAccess();
+            if (bookmarks.length && !check && !automatic) await this.scanner.Directory.EnsureAccess();
             if (this.cancelled) return report;
             if (verify) await (ctx.scan = this.scanner.Scan());
             await this.RunPool(bookmarks, ctx);
+            if (requested) for (const key of requested) {
+                if (!ctx.retry.has(key)) delete policy.deferred[key];
+            }
         } catch (error) {
             report.error = String(error);
             await policy.Log({ site: '', series: '', chapter: '', result: 'scan error', detail: report.error });
@@ -200,7 +289,12 @@ export class AutoDownloadScheduler {
             this.dispatch = undefined;
             this.manager.EndScan();
             this.Report.Value = { ...report };
+            if (requested) for (const key of requested) {
+                if (policy.deferred[key]) this.retryAfter.set(key, Date.now() + 60000);
+                else this.retryAfter.delete(key);
+            }
             await policy.Save();
+            this.Arm();
         }
         return report;
     }
@@ -208,7 +302,7 @@ export class AutoDownloadScheduler {
     private async ProcessBookmark(bookmark: Bookmark, ctx: ScanContext, row: ScanRow): Promise<void> {
         const { report, failures, linked, claimed, paths, testing, mode, automatic, check, verify, recovered } = ctx;
         const policy = this.manager.Policy;
-        if (this.cancelled) return;
+        if (this.cancelled || ctx.requested && !policy.deferred[bookmark.StorageKey]) return;
         const site = bookmark.Parent.Identifier;
         const pref = policy.series[bookmark.StorageKey] ??= {};
         const records = failures.get(bookmark.StorageKey) ?? [];
@@ -218,7 +312,7 @@ export class AutoDownloadScheduler {
         const mediaProbe = probe && !policy.sites[site].list?.until;
         const loggedSkips = new Set<string>();
         const logSkip = (reason: string, chapter: Chapter) => {
-            if (!['paid', 'login required', 'region restricted', 'unreleased', 'removed', 'restricted'].includes(reason)) return;
+            if (!['paid', 'login required', 'region restricted', 'unreleased', 'removed', 'restricted', 'stored', 'moved'].includes(reason)) return;
             const key = `${downloadKey(chapter)}::${reason}`;
             if (loggedSkips.has(key)) return;
             loggedSkips.add(key);
@@ -257,8 +351,14 @@ export class AutoDownloadScheduler {
             report.skippedSeries++;
             return;
         }
-        if (!check) await (ctx.scan ??= this.scanner.Scan());
-        if (this.cancelled) return;
+        if (!check) {
+            try { await (ctx.scan ??= this.scanner.Scan()); }
+            catch (error) {
+                ctx.retry.add(bookmark.StorageKey);
+                throw error;
+            }
+        }
+        if (this.cancelled || ctx.requested && !policy.deferred[bookmark.StorageKey]) return;
         report.current = bookmark.Title;
         row.stage = 'Fetching chapters';
         this.Report.Value = { ...report };
@@ -324,15 +424,22 @@ export class AutoDownloadScheduler {
             const unseen = new Set(automatic || check ? await bookmark.GetUnflaggedContent() : []);
             if (!entries.length && !bookmark.ChapterAccess?.size) detail('empty chapter list');
             if (check) {
+                const root = mode === 'check' && this.scanner.Directory?.Value;
+                const inspect = root && await root.queryPermission({ mode: 'read' }) === 'granted';
                 for (const chapter of entries) {
+                    if (this.cancelled) return;
+                    row.inspected++;
                     const restriction = this.manager.Restriction(chapter);
-                    if (restriction) skip(restriction, chapter);
-                    else if (unseen.has(chapter)) {
+                    if (restriction) {
+                        skip(restriction, chapter);
+                        continue;
+                    }
+                    const state = inspect ? (await this.scanner.Check(chapter)).state : undefined;
+                    if (inspect ? state === 'missing' || state === 'incomplete' : unseen.has(chapter)) {
                         report.found++;
                         row.found++;
                     }
                 }
-                row.inspected = entries.length;
                 report.checked++;
                 pref.checked = Date.now();
                 return;
@@ -378,6 +485,7 @@ export class AutoDownloadScheduler {
             if (candidates.length) ctx.admissions.set(bookmark, async () => {
                 try {
                     const result = await this.manager.EnqueueWithOptions(candidates, {
+                        inspected: true,
                         probeKey: mediaProbe ? candidates.map(downloadKey).find(key => this.manager.ProbeCandidate(key)) : undefined,
                         recovered, entries, pincer: automatic || mode === 'all',
                         claim: chapter => {
@@ -406,6 +514,7 @@ export class AutoDownloadScheduler {
             report.checked++;
             if (!candidates.length && !verify && !recovered) pref.checked = Date.now();
         } catch (error) {
+            ctx.retry.add(bookmark.StorageKey);
             detail('local error');
             report.failed++;
             await policy.Log({ site, series: bookmark.Title, chapter: '', result: 'local error', detail: String(error) });
@@ -429,6 +538,7 @@ export class AutoDownloadScheduler {
             if (!group.every(source => finished.has(source))) return;
             for (const source of group) {
                 if (this.cancelled) break;
+                if (ctx.requested && !this.manager.Policy.deferred[source.StorageKey]) continue;
                 await ctx.admissions.get(source)?.();
                 ctx.admissions.delete(source);
             }

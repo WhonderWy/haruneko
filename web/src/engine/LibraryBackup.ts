@@ -1,6 +1,7 @@
 import { defaults, type DownloadPolicy, type HistoryItem, type SeriesPolicy, type WebsitePolicy } from './DownloadPolicy';
 import { InteractiveFileContentProvider } from './InteractiveFileContentProvider';
 import { validRules } from './ChapterIndicators';
+import { validSchedule } from './UpdateSchedule';
 import type { BookmarkPlugin } from './providers/BookmarkPlugin';
 import { Key } from './SettingsGlobal';
 import type { SettingsManager } from './SettingsManager';
@@ -49,7 +50,7 @@ function validate(data: Backup) {
         || typeof p.paused !== 'boolean') throw new Error('Invalid download preference');
     for (const site of Object.values(data.sites)) {
         if (!fields(site, [], ['limitedUntil'], ['paused', 'manual', 'sequential'])
-            || site.indicators !== undefined && !validRules(site.indicators)
+            || !validSchedule(site.update) || site.indicators !== undefined && !validRules(site.indicators)
             || !integer(site.cooldown ?? 0, 0, 365) || !integer(site.parallel ?? 1, 1, 8)) throw new Error('Invalid website preference');
         for (const health of [site.list, site.media]) {
             if (health !== undefined && !fields(health, ['reason', 'firstSeries'], ['until', 'since', 'success', 'failures', 'suspendedAt', 'recovered'], ['multiple'])) throw new Error('Invalid website history');
@@ -57,7 +58,7 @@ function validate(data: Backup) {
     }
     for (const pref of Object.values(data.series)) {
         if (!fields(pref, ['alias', 'primary', 'language', 'ignored', 'latest', 'chapter'], ['checked', 'changed', 'page', 'readAt', 'listFailures', 'retryListAt'], ['monthly'])
-            || !integer(pref.days ?? 1, 1, 365) || !Number.isFinite(pref.offset ?? 0)
+            || !validSchedule(pref.update) || !integer(pref.days ?? 1, 1, 365) || !Number.isFinite(pref.offset ?? 0)
             || !['adaptive', 'weekly', 'monthly', 'completed', 'suspended', 'custom'].includes(pref.cadence ?? 'adaptive')) {
             throw new Error('Invalid series preference');
         }

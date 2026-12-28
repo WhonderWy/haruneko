@@ -4,7 +4,7 @@ import type { SettingsManager, Directory, Check, Choice } from './SettingsManage
 import { Key } from './SettingsGlobal';
 import { destinationKey, type DownloadScheduler } from './DownloadScheduler';
 import { downloadKey } from './DownloadManager';
-import { chapterNumber, Day, seriesKey, type DownloadPolicy } from './DownloadPolicy';
+import { chapterNumber, Day, seriesKey, type DownloadPolicy, type Series } from './DownloadPolicy';
 import { validateImage } from './DownloadPages';
 import type { Chapter } from './providers/MangaPlugin';
 import type { MediaContainer, MediaItem } from './providers/MediaPlugin';
@@ -15,6 +15,7 @@ type RecordEntry = {
 };
 type Result = 'missing' | 'incomplete' | 'stored' | 'moved' | 'removed' | 'unverified' | 'conflict';
 type Owner = { key: string; root?: FileSystemDirectoryHandle };
+type Lookup = { root: FileSystemDirectoryHandle; extension: string; handle?: RecordEntry['handle']; path?: string };
 const image = /\.(?:png|jpe?g|gif|webp|avif|bmp|bin)$/i;
 
 export class DownloadDirectoryScanner {
@@ -36,18 +37,47 @@ export class DownloadDirectoryScanner {
         return this.settings.OpenScope().Get<Directory>(Key.MediaDirectory);
     }
 
-    Path(chapter: MediaContainer<MediaItem>) {
-        const scope = this.settings.OpenScope();
-        const ext = { 'application/x-cbz': '.cbz', 'application/pdf': '.pdf', 'application/epub+zip': '.epub' }[scope.Get<Choice>(Key.MangaExportFormat).Value] ?? '';
-        const parts = [chapter.Title + ext];
-        if (chapter.Parent) {
-            // Source links affect admission only. A folder override belongs
-            // to the selected series and never changes the scraper's title.
-            const alias = this.policy.series[seriesKey(chapter.Parent)]?.alias?.trim();
-            parts.unshift(alias || chapter.Parent.Title);
-        }
-        if (scope.Get<Check>(Key.UseWebsiteSubDirectory).Value && chapter.Parent?.Parent) parts.unshift(chapter.Parent.Parent.Title);
+    private get Extension(): string {
+        const format = this.settings.OpenScope().Get<Choice>(Key.MangaExportFormat).Value;
+        return { 'application/x-cbz': '.cbz', 'application/pdf': '.pdf', 'application/epub+zip': '.epub' }[format] ?? '';
+    }
+
+    private SeriesPath(series: Series) {
+        const alias = this.policy.series[seriesKey(series)]?.alias?.trim();
+        const parts = [alias || series.Title];
+        if (this.settings.OpenScope().Get<Check>(Key.UseWebsiteSubDirectory).Value && series.Parent) parts.unshift(series.Parent.Title);
         return parts.map(SanitizeFileName);
+    }
+
+    Path(chapter: MediaContainer<MediaItem>) {
+        const folders = chapter.Parent ? this.SeriesPath(chapter.Parent) : [];
+        return [...folders, SanitizeFileName(chapter.Title + this.Extension)];
+    }
+
+    async ExistingSeriesFolders(series: readonly Series[]) {
+        const root = this.Directory.Value;
+        const groups = new Map<string, Set<string>>();
+        for (const item of series) {
+            const parts = this.SeriesPath(item);
+            const name = parts.pop();
+            const site = parts[0];
+            if (!groups.has(site)) groups.set(site, new Set());
+            groups.get(site).add(name);
+        }
+        // Enumerate each parent once, even for a website with thousands of titles.
+        const folders: string[][] = [];
+        for (const [site, names] of groups) {
+            try {
+                const parent = site ? await root.getDirectoryHandle(site) : root;
+                for await (const entry of parent.values()) {
+                    if (entry.kind === 'directory' && names.has(entry.name)) folders.push(site ? [site, entry.name] : [entry.name]);
+                }
+            } catch (error) {
+                if (error?.name !== 'NotFoundError') throw error;
+            }
+        }
+        if (root !== this.Directory.Value) throw new Error('Media directory changed during lookup');
+        return folders;
     }
 
     async Scan() {
@@ -124,8 +154,8 @@ export class DownloadDirectoryScanner {
         const id = downloadKey(chapter);
         const owner = await this.Owner(path);
         if (owner && owner.key !== id) throw new Error(`Destination conflict: ${path}`);
-        // A scan can recognize an existing output by name. Only a local
-        // export claim or matching recorded handle authorizes overwriting it.
+        // Recognition alone never permits overwriting files. A manual approval
+        // applies only to the handle inspected for this download.
         if (parent && !owner?.claimed) {
             const name = parts.at(-1);
             const existing = await (images ? parent.getDirectoryHandle(name) : parent.getFileHandle(name)).catch(error => {
@@ -134,7 +164,11 @@ export class DownloadDirectoryScanner {
             });
             if (existing) {
                 const record = await this.Load<RecordEntry>('output:' + id);
-                if (!record?.handle || !await existing.isSameEntry(record.handle)) throw new Error(`Unverified destination already exists: ${path}`);
+                const approved = chapter.ApprovedOutput;
+                if (!(approved && await existing.isSameEntry(approved)) && !(record?.handle && await existing.isSameEntry(record.handle))
+                    && !(existing.kind === 'directory' && await this.Empty(existing))) {
+                    throw new Error(`Unverified destination already exists: ${path}`);
+                }
             }
         }
         const claim = 'owner:' + destinationKey(path);
@@ -144,6 +178,11 @@ export class DownloadDirectoryScanner {
         const key = 'writing:' + id;
         await this.storage.SavePersistent(chapter.Entries.Value.length, Store.Downloads, key);
         this.keys?.add(key);
+    }
+
+    private async Empty(directory: FileSystemDirectoryHandle) {
+        for await (const entry of directory.values()) if (entry) return false;
+        return true;
     }
 
     async Record(chapter: Chapter, directory: FileSystemDirectoryHandle, parts: string[], format: string) {
@@ -228,7 +267,35 @@ export class DownloadDirectoryScanner {
         }
     }
 
-    private async InspectOutput(chapter: Chapter, deep: boolean, allowFetch: boolean): Promise<Result> {
+    // A targeted lookup must not require (or reuse) a possibly stale library scan.
+    async Check(chapter: Chapter) {
+        await Promise.all([this.scheduler.Ready, this.policy.Ready]);
+        const lookup: Lookup = { root: this.Directory.Value, extension: this.Extension };
+        const path = this.Path(chapter).join('/');
+        try {
+            const state = await withDestination(destinationKey(path), () => this.InspectOutput(chapter, false, false, lookup));
+            chapter.DetectedPath.Value = lookup.path?.split('/') ?? null;
+            return { state, handle: lookup.handle };
+        } catch (error) {
+            console.warn(`Could not verify ${path}`, error);
+            return { state: 'unverified' as const, handle: undefined };
+        }
+    }
+
+    private async LookupOutput(lookup: Lookup, path: string) {
+        const parts = path.split('/');
+        const name = parts.pop();
+        let parent = lookup.root;
+        try {
+            for (const folder of parts) parent = await parent.getDirectoryHandle(folder);
+            return lookup.extension ? await parent.getFileHandle(name) : await parent.getDirectoryHandle(name);
+        } catch (error) {
+            if (error?.name !== 'NotFoundError') throw error;
+            return undefined;
+        }
+    }
+
+    private async InspectOutput(chapter: Chapter, deep: boolean, allowFetch: boolean, lookup?: Lookup): Promise<Result> {
         const key = downloadKey(chapter);
         const [record, interrupted, damaged] = await Promise.all([
             this.Load<RecordEntry>('output:' + key),
@@ -238,14 +305,20 @@ export class DownloadDirectoryScanner {
         const expected = this.Path(chapter).join('/');
         const owner = await retryOutput('check destination ownership', () => this.Owner(expected));
         if (owner && owner.key !== key || !owner?.claimed && this.Ambiguous(chapter, expected)) {
-            this.unsafe.add(key);
-            this.findings.push(`Destination conflict: ${expected} · ${key}`);
+            if (!lookup) {
+                this.unsafe.add(key);
+                this.findings.push(`Destination conflict: ${expected} · ${key}`);
+            }
             return 'conflict';
         }
         let path = expected;
-        let handle = this.paths.get(path);
-        if (!handle && record?.retained) return 'removed';
-        if (!handle && record?.handle) {
+        const extension = this.Extension;
+        const matches = (entry: RecordEntry['handle']) => extension
+            ? entry.kind === 'file' && entry.name.toLowerCase().endsWith(extension) : entry.kind === 'directory';
+        let handle = lookup ? await retryOutput(`check ${path}`, () => this.LookupOutput(lookup, path)) : this.paths.get(path);
+        if (handle && !matches(handle)) return 'conflict';
+        if (!handle && record?.retained && matches(record.handle)) return 'removed';
+        if (!handle && record?.handle && matches(record.handle)) {
             const moved = await retryOutput('resolve existing download', () => this.Directory.Value.resolve(record.handle).catch(error => {
                 if (error?.name !== 'NotFoundError') throw error;
                 return null;
@@ -255,9 +328,15 @@ export class DownloadDirectoryScanner {
                 handle = record.handle;
             }
         }
+        const checkSettings = () => {
+            if (lookup && (lookup.root !== this.Directory.Value || expected !== this.Path(chapter).join('/') || extension !== lookup.extension)) {
+                throw new Error('Download settings changed during lookup');
+            }
+        };
+        checkSettings();
         const previouslyStored = this.scheduler.isDownloaded(key) || !!record;
         if (handle) {
-            let expectedCount = record?.count;
+            let expectedCount = record?.handle && matches(record.handle) ? record.count : undefined;
             if (deep && allowFetch && !expectedCount && !interrupted && handle.kind === 'directory') {
                 try {
                     await chapter.Update();
@@ -276,12 +355,18 @@ export class DownloadDirectoryScanner {
                 }
                 return this.Valid(handle, expectedCount, deep || damaged === path, deep ? path : undefined);
             });
+            checkSettings();
             if (valid) {
+                if (lookup) {
+                    lookup.handle = handle;
+                    lookup.path = path;
+                }
                 if (damaged) {
                     await this.storage.RemovePersistent(Store.Downloads, 'damaged:' + key);
                     this.keys?.delete('damaged:' + key);
                 }
-                if (!this.scheduler.isDownloaded(key)) this.scheduler.markDownloaded(key, path);
+                if (!this.scheduler.isDownloaded(key)) await this.scheduler.markDownloaded(key, path);
+                if (lookup) return path === expected ? 'stored' : 'moved';
                 if (path !== expected) this.findings.push(`Moved: ${expected} → ${path}`);
                 const days = this.policy.settings.retentionDays;
                 if (days && !record?.retained && record?.modified < Date.now() - days * Day && handle.kind === 'file') this.expired.push(chapter);
@@ -293,8 +378,10 @@ export class DownloadDirectoryScanner {
             }
         }
         if (previouslyStored || handle || interrupted || damaged || this.scheduler.GetSchedule(key)?.status === 'downloaded') {
-            this.findings.push(`${handle ? 'Incomplete' : 'Missing'}: ${path}`);
-            this.repairs.push(chapter);
+            if (!lookup) {
+                this.findings.push(`${handle ? 'Incomplete' : 'Missing'}: ${path}`);
+                this.repairs.push(chapter);
+            }
             if (this.scheduler.IsDownloaded(key)) this.scheduler.ClearDownloaded(key);
             if (this.scheduler.GetSchedule(key)?.status === 'downloaded') this.scheduler.ClearSchedule(key);
             return 'incomplete';

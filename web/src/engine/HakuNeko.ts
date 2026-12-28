@@ -55,6 +55,9 @@ export class HakuNeko {
         this.#downloadScheduler = new DownloadScheduler(this.#storageController);
         this.#downloadDirectoryScanner = new DownloadDirectoryScanner(this.#storageController, this.#settingsManager, this.#downloadScheduler, this.#downloadManager.Policy);
         this.#downloadManager.setDownloadScheduler(this.#downloadScheduler);
+        this.#downloadManager.Scanner = this.#downloadDirectoryScanner;
+        this.#downloadManager.ConfirmDownload = chapter => window.confirm(
+            `${chapter.Parent.Title} — ${chapter.Title} is already downloaded. Download again and replace the existing output?`);
         this.#autoDownloadScheduler = new AutoDownloadScheduler(this.#downloadManager, this.#downloadDirectoryScanner, this.#bookmarkPlugin, this.#settingsManager, this.#itemflagManager);
     }
 
@@ -86,6 +89,7 @@ export class HakuNeko {
             return path;
         };
         await this.#downloadManager.Restore(this.PluginController);
+        this.#autoDownloadScheduler.RestoreDeferred();
         window.addEventListener('pagehide', () => void this.#downloadManager.Policy.Flush());
         const enabled = this.SettingsManager.OpenScope().Get<Check>(GlobalKey.CheckNewContent);
         enabled.Subscribe(value => value ? this.#autoDownloadScheduler.Start() : this.#autoDownloadScheduler.Stop());

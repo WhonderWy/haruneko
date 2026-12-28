@@ -10,10 +10,29 @@ function fixture(path?: string) {
     };
     const directory = new Directory('test', null, null, handle as unknown as FileSystemDirectoryHandle);
     const hint = new DirectoryPath('hint', null, null, '/old');
-    const desktop = { VerifyFolder: vi.fn(async (root: string): Promise<string> => root === '/new' ? root : '') };
+    const desktop = { VerifyFolder: vi.fn(async (root: string): Promise<string> => root === '/new' ? root : ''),
+        ShowItemInFolder: vi.fn(async () => {}) };
     const folder = new MediaFolder(directory, hint, desktop);
     return { handle, folder, hint, desktop, directory };
 }
+
+it('opens five folders immediately and requires confirmation before opening six', async () => {
+    const { folder, desktop } = fixture('/new');
+    await folder.Verify();
+    const confirm = vi.fn(() => false);
+    const parts = Array.from({ length: 6 }, (_, i) => ['Website', `Series ${i}`]);
+    await folder.OpenFolders(parts.slice(0, 5), confirm);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(desktop.ShowItemInFolder).toHaveBeenCalledTimes(5);
+    desktop.ShowItemInFolder.mockClear();
+    await folder.OpenFolders(parts, confirm);
+    expect(confirm).toHaveBeenCalledWith(6);
+    expect(desktop.ShowItemInFolder).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    await folder.OpenFolders(parts, confirm);
+    expect(desktop.ShowItemInFolder).toHaveBeenCalledTimes(6);
+    expect(desktop.ShowItemInFolder).toHaveBeenLastCalledWith('/new', 'Website', 'Series 5');
+});
 
 it('rejects stale directory hints, cleans up the marker and invalidates verified paths on permission loss', async () => {
     const { handle, folder, hint, desktop } = fixture();

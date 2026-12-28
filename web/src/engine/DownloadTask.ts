@@ -26,6 +26,7 @@ export class DownloadTask {
     public Destination?: DownloadDestination;
     public readonly WaitingToSave = new Observable(false);
     public Manual = false;
+    public ApprovedOutput?: FileSystemHandle;
     public Assessment?: Assessment;
     public Recovery = false;
     constructor(public readonly Media: StoreableMediaContainer<MediaItem>, private readonly storageController: StorageController,

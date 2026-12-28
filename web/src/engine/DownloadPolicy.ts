@@ -1,4 +1,5 @@
 import { Observable } from './Observable';
+import type { UpdateSchedule } from './UpdateSchedule';
 import type { IndicatorRules } from './ChapterIndicators';
 import { Store, type StorageController } from './StorageController';
 import type { MediaChild, MediaContainer } from './providers/MediaPlugin';
@@ -64,6 +65,7 @@ export function interval(daysInactive: number, monthly: boolean) {
 }
 
 export type SeriesPolicy = {
+    update?: UpdateSchedule;
     alias?: string; primary?: string; offset?: number; language?: string; ignored?: string;
     cadence?: 'adaptive' | 'weekly' | 'monthly' | 'completed' | 'suspended' | 'custom';
     days?: number; checked?: number; changed?: number; latest?: string; monthly?: boolean;
@@ -76,6 +78,7 @@ type Health = {
 };
 type Channel = 'list' | 'media';
 export type WebsitePolicy = {
+    update?: UpdateSchedule;
     indicators?: IndicatorRules;
     manual?: boolean; paused?: boolean; cooldown?: number; parallel?: number; sequential?: boolean;
     limitedUntil?: number; list?: Health; media?: Health;
@@ -87,6 +90,7 @@ export const defaults = {
 };
 
 export class DownloadPolicy {
+    readonly deferred: Record<string, { mode: 'check' | 'all' | 'automatic'; at: number; title: string; site: string }> = Object.create(null);
     readonly Changed = new Observable(0);
     readonly Ready: Promise<void>;
     readonly settings = { ...defaults };
@@ -109,7 +113,7 @@ export class DownloadPolicy {
     }
 
     private async Load() {
-        const data = await this.storage.LoadPersistent?.<Pick<DownloadPolicy, 'settings' | 'sites' | 'series' | 'history' | 'storagePause'>>(Store.Downloads, 'preferences');
+        const data = await this.storage.LoadPersistent?.<Pick<DownloadPolicy, 'settings' | 'sites' | 'series' | 'history' | 'storagePause' | 'deferred'>>(Store.Downloads, 'preferences');
         if (!data) return;
         Object.assign(this.settings, data.settings);
         const scans = data.settings?.scans ?? this.settings.parallel;
@@ -120,6 +124,7 @@ export class DownloadPolicy {
         if (this.storagePause) this.settings.paused = true;
         Object.assign(this.sites, data.sites);
         Object.assign(this.series, data.series);
+        Object.assign(this.deferred, data.deferred);
         this.history = await this.storage.LoadPersistent<HistoryItem[]>(Store.Downloads, 'history') ?? data.history ?? [];
         this.historyDirty = !!data.history;
     }
@@ -139,7 +144,7 @@ export class DownloadPolicy {
             const history = this.historyDirty;
             this.historyDirty = false;
             const preferences = this.storage.SavePersistent?.({
-                settings: this.settings, series: this.series, sites: this.sites, storagePause: this.storagePause
+                settings: this.settings, series: this.series, sites: this.sites, storagePause: this.storagePause, deferred: this.deferred
             }, Store.Downloads, 'preferences');
             await Promise.all([preferences, history && this.storage.SavePersistent?.(this.history, Store.Downloads, 'history')]);
         }).catch(error => {

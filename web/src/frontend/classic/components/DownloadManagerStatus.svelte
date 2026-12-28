@@ -20,23 +20,18 @@
 
     const manager = HakuNeko.DownloadManager;
     const policy = manager.Policy;
-    const auto = HakuNeko.AutoDownloadScheduler;
     const queue = new DownloadQueue();
     onDestroy(() => queue.Destroy());
     let paused = $state(policy.settings.paused);
-    let report = $state.raw(auto.Report.Value);
     let addMediaOpen = $state(false);
     let isMultiURLModalOpen = $state(false);
     $effect(() => {
         const refresh = () => {
             paused = policy.settings.paused;
-            report = auto.Report.Value;
         };
         policy.Changed.Subscribe(refresh);
-        auto.Report.Subscribe(refresh);
         return () => {
             policy.Changed.Unsubscribe(refresh);
-            auto.Report.Unsubscribe(refresh);
         };
     });
     const currentDownload = $derived(queue.current);
@@ -148,8 +143,6 @@
             <button class="dm-btn icon" title="Retry all failed tasks" aria-label="Retry failed tasks" onclick={retryTasks}><RetryFailed size={16} /></button>
             <span class="divider" aria-hidden="true"></span>
             <button class="dm-btn icon danger" title="Delete all tasks and discard their unfinished pages" aria-label="Delete all tasks" onclick={() => clearTasks()}><TrashCan size={16} /></button>
-            <span class="divider" aria-hidden="true"></span>
-            <button class="dm-btn" disabled={!!report && !report.finished} title="Refresh chapter lists only — queues nothing" onclick={() => auto.Run('check')}>Check for updates</button>
             </div>
         </div>
     </Modal>

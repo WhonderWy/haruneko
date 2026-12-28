@@ -229,6 +229,9 @@ export class Chapter extends StoreableMediaContainer<Page> {
     }
 
     private readonly isStored = new Observable<boolean, Chapter>(false);
+    // Undefined until checked, null when missing, otherwise relative to the media directory.
+    public readonly DetectedPath = new Observable<string[] | null | undefined>(undefined);
+    public ApprovedOutput?: FileSystemHandle;
     public OutputPath?: string;
     public OutputRoot?: FileSystemDirectoryHandle;
 
@@ -306,6 +309,7 @@ export class Chapter extends StoreableMediaContainer<Page> {
                 this.OutputPath = await retryOutput('record completed export', async attempt =>
                     scanner.Record(this, attempt === 1 ? output : await open(), parts, format), trace);
                 this.Destination = { path: trace.path, root: trace.root, parts, alias };
+                this.DetectedPath.Value = parts;
             } catch (error) {
                 // Check the mount separately before treating a chapter error as global.
                 try { await retryOutput('check media directory', () => root.values().next(), base); }

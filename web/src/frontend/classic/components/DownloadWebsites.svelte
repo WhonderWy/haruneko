@@ -2,6 +2,7 @@
     import { ComboBox } from 'carbon-components-svelte';
     import type { WebsitePolicy } from '../../../engine/DownloadPolicy';
     import DownloadPages from './DownloadPages.svelte';
+    import UpdateScheduleEditor from './UpdateScheduleEditor.svelte';
 
     function shouldFilterItem(item: { text: string }, value: string) {
         return !value || item.text.toLowerCase().includes(value.toLowerCase());
@@ -44,7 +45,7 @@
             const until = Math.max(site.limitedUntil || 0, site.list?.until || 0, site.media?.until || 0);
             const next = site.manual || site.paused ? 'Manual' : until > now ? `Eligible ${format(until)}`
                 : status.includes('Testing') ? 'Next eligible check' : status.includes('Degraded') ? 'Monitoring' : '—';
-            results.push({ id, title, site, status, reasons, next, until, revision });
+            results.push({ id, title, site: { ...site }, status, reasons, next, until, revision });
         }
         return results.sort((a, b) => {
             const order = sort === 1 ? states.indexOf(a.status[0]) - states.indexOf(b.status[0])
@@ -125,6 +126,10 @@
                                     {health?.until ? ` · Test eligible ${format(health.until)}` : ''}
                                 </p>
                             {/each}
+                            <UpdateScheduleEditor value={site.update} {now} save={update => {
+                                policy.Site(id).update = update;
+                                HakuNeko.AutoDownloadScheduler.Reschedule();
+                            }} />
                             <div class="tools">
                                 <label title="Concurrent chapters for this site — fewer parallel requests keep slow sites from collapsing.">Concurrent chapters<input type="number" min="1" max="8" required value={site.parallel || 1}
                                     onchange={e => e.currentTarget.reportValidity() && save(id, { parallel: e.currentTarget.valueAsNumber })} /></label>

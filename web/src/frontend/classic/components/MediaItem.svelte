@@ -99,7 +99,8 @@
     let downloadTask: DownloadTask = $derived(tasks.find((task) => task.Media.IsSameAs(item)));
     let downloadTaskStatus: Status = $state();
     let desktopPath = $state(HakuNeko.MediaFolder.Path.Value);
-    const canOpenFolder = $derived(downloadTaskStatus === Status.Completed && downloadTask?.Destination
+    let detectedPath = $state.raw<string[] | null>();
+    const canOpenFolder = $derived(!detectedPath && downloadTaskStatus === Status.Completed && downloadTask?.Destination
         ? !!downloadTask.Destination.root : !!desktopPath);
     onMount(() => {
         const update = (path: string) => desktopPath = path;
@@ -109,10 +110,20 @@
 
     $effect(() => {
         const task = downloadTask;
-        const update = () => downloadTaskStatus = task?.Status.Value;
+        const detected = item instanceof Chapter ? item.DetectedPath : undefined;
+        const update = () => {
+            const status = task?.Status.Value;
+            detectedPath = detected?.Value;
+            downloadTaskStatus = status === Status.Completed && detectedPath === null ? undefined
+                : status ?? (detectedPath ? Status.Completed : undefined);
+        };
         update();
         task?.Status.Subscribe(update);
-        return () => task?.Status.Unsubscribe(update);
+        detected?.Subscribe(update);
+        return () => {
+            task?.Status.Unsubscribe(update);
+            detected?.Unsubscribe(update);
+        };
     });
 
     function taskQueueChanged(items: DownloadTask[]) {
@@ -136,13 +147,13 @@
     }
 
     async function openDownloadDirectory() {
-        const saved = downloadTaskStatus === Status.Completed ? downloadTask?.Destination : undefined;
+        const saved = !detectedPath && downloadTaskStatus === Status.Completed ? downloadTask?.Destination : undefined;
         const directoryPath = saved ? saved.root : await HakuNeko.MediaFolder.Resolve();
         if(!directoryPath) {
             alert('The download directory path is unavailable in this runtime.');
             return;
         }
-        const segments = saved?.parts ?? HakuNeko.DownloadDirectoryScanner.Path(item);
+        const segments = detectedPath ?? saved?.parts ?? HakuNeko.DownloadDirectoryScanner.Path(item);
         try {
             await CreateRemoteProcedureCallContract().ShowItemInFolder(directoryPath, ...segments);
         } catch (error) {
@@ -229,6 +240,13 @@
             onclick={() => HakuNeko.DownloadManager.Control('retry', downloadTask)}
         />
     {:else if downloadTaskStatus === Status.Completed}
+        <Button
+            size="small"
+            kind="ghost"
+            icon={CloudDownload}
+            iconDescription="Download again"
+            onclick={() => addDownload(item as StoreableMediaContainer<MediaItem>)}
+        />
         <Button
             size="small"
             kind="ghost"

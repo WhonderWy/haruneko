@@ -80,7 +80,7 @@
 <section aria-label="Indicator Inspector">
     <h3>Indicator Inspector</h3>
     {#if open}
-    <p>Run Check for updates to load bookmarked chapters. Japanese status labels can exclude chapters from batches. Explicit website access takes priority.</p>
+    <p>Run Sync ALL series to load bookmarked chapters. Japanese status labels can exclude chapters from batches. Explicit website access takes priority.</p>
     <label class="field" title="Picks the website — indicator rules apply only where those labels appear.">Website
         <ComboBox id="indicator-site" size="sm" clearFilterOnOpen shouldFilterItem={shouldFilterItem}
             selectedId={site} on:select={event => select(event.detail.selectedId)}

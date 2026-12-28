@@ -20,7 +20,7 @@
     const initial = UiState.downloadTab === 'Settings & History'
         ? UiState.downloadSubTabs['Settings & History'] === 'history' ? 'Logs' : 'Settings' : UiState.downloadTab;
     let tab = $state<Tab>(tabs.find(name => name === initial) ?? 'Queue');
-    const sections = ['downloading', 'scanning', 'all', 'completed', 'session'] as const;
+    const sections = ['downloading', 'scanning', 'scheduled', 'all', 'completed', 'session'] as const;
     let sessionPage = $state(0);
     let completedPage = $state(0);
     const completedGroups = $derived.by(() => {
@@ -79,6 +79,7 @@
         ? `${notice.split(' · ', 1)[0]} · ${errorType}` : notice);
     let now = $state(Date.now());
     let revision = $state(policy.Changed.Value);
+    const scheduled = $derived(revision >= 0 ? Object.entries(policy.deferred).sort((a, b) => a[1].at - b[1].at) : []);
     const attention = $derived.by(() => {
         const sites = Object.values(policy.sites);
         return sites.filter(site => needsAttention(websiteStates(site, now))).length;
@@ -167,7 +168,7 @@
                     {#each sections as name, index}
                         <button role="tab" type="button" id="queue-{name}" aria-selected={queueSection === name}
                             tabindex={queueSection === name ? 0 : -1} onkeydown={event => navigateSection(event, index)}
-                            onclick={() => selectSection(name)}>{name === 'session' ? 'This session' : name[0].toUpperCase() + name.slice(1)}</button>
+                             onclick={() => selectSection(name)}>{name === 'session' ? 'This session' : name[0].toUpperCase() + name.slice(1)}{name === 'scheduled' ? ` (${scheduled.length})` : ''}</button>
                     {/each}
                 </div>
                 <div class="vpanel" role="tabpanel" aria-labelledby="queue-{queueSection}" tabindex="0">
@@ -179,6 +180,17 @@
                         </div>
                     {:else}
                         <p class="empty">Nothing downloading.</p>
+                    {/each}
+                {:else if queueSection === 'scheduled'}
+                    {#each scheduled as [key, request] (key)}
+                        <div class="scanrow">
+                            <b>{request.site} · {request.title}</b>
+                            <p>{request.mode === 'check' ? 'Sync' : request.mode === 'all' ? 'Download' : 'Automatic check'} · {new Date(request.at).toLocaleString()}</p>
+                            <button class="dm-btn" disabled={!!report && !report.finished} onclick={() => auto.RunNow(key)}>Run now</button>
+                            <button class="dm-btn" onclick={() => auto.CancelDeferred(key)}>Cancel</button>
+                        </div>
+                    {:else}
+                        <p class="empty">No scans waiting for an update.</p>
                     {/each}
                 {:else if queueSection === 'scanning'}
                     {#each report?.active ?? [] as scan (scan.site)}
@@ -254,12 +266,12 @@
             </div>
         {/if}
         <DownloadWebsites active={tab === 'Websites'} {now} {revision} />
-        <DownloadDashboard {tab} {failures} {revision} {report} {counts} onTab={select} />
+        <DownloadDashboard {tab} {failures} {revision} {report} {counts} {now} onTab={select} />
     </div>
     <footer>
         <div class="statusline">
             <progress aria-label="Chapters completed" max={queue.total || 1} value={counts.completed}></progress>
-            <span>{report?.active.length ?? 0} scanning · {counts.downloading} downloading · {queue.waiting} waiting to save · {counts.processing - queue.waiting} saving · {counts.queued} queued · {counts.paused} paused · {counts.completed} completed · {counts.failed} failed</span>
+            <span>{report?.active.length ?? 0} scanning · {scheduled.length} scheduled · {counts.downloading} downloading · {queue.waiting} waiting to save · {counts.processing - queue.waiting} saving · {counts.queued} queued · {counts.paused} paused · {counts.completed} completed · {counts.failed} failed</span>
         </div>
         {#if report}
             <div class="statusline">

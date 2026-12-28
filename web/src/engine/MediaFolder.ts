@@ -9,11 +9,23 @@ export class MediaFolder {
     private generation = 0;
 
     constructor(public readonly Directory: Directory, private hint: DirectoryPath,
-        private desktop: Pick<IRemoteProcedureCallContract, 'VerifyFolder'>) {
+        private desktop: Pick<IRemoteProcedureCallContract, 'VerifyFolder' | 'ShowItemInFolder'>) {
         Directory.Subscribe(() => {
             this.hint.Value = '';
             void this.Verify();
         });
+    }
+
+    public async OpenFolders(folders: string[][], confirm: (count: number) => boolean) {
+        const root = await this.Resolve();
+        if (!root) throw new Error('Verify the desktop download folder in Settings first.');
+        if (folders.length > 5 && !confirm(folders.length)) return;
+        const errors: string[] = [];
+        for (const parts of folders) {
+            try { await this.desktop.ShowItemInFolder(root, ...parts); }
+            catch (error) { errors.push(`${parts.join('/')}: ${error}`); }
+        }
+        if (errors.length) throw new Error(`Could not open ${errors.length} folders:\n${errors.slice(0, 5).join('\n')}`);
     }
 
     public async Verify(candidate = this.hint.Value) {

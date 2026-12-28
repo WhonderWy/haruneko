@@ -172,6 +172,9 @@ export class MediaItemList extends FASTElement {
     @observable Entries: ReadonlyArray<StoreableMediaContainer<MediaItem>> = [];
     EntriesChanged() {
         this.FilterEntries();
+        const entries = this.Entries;
+        void HakuNeko.DownloadManager.CheckChapters(entries.filter((entry): entry is Chapter => entry instanceof Chapter),
+            () => entries === this.Entries).catch(console.warn);
     }
     @observable Match: (text: string) => boolean = () => true;
     MatchChanged() {

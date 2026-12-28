@@ -46,6 +46,14 @@
     let loadItem: Promise<MediaContainer<MediaChild>> = $state();
 
     $effect(() => {
+        const entries = items;
+        const chapters = entries.filter((item): item is Chapter => item instanceof Chapter);
+        let current = true;
+        void HakuNeko.DownloadManager.CheckChapters(chapters, () => current).catch(console.warn);
+        return () => { current = false; };
+    });
+
+    $effect(() => {
         const media = UI.selectedMedia;
         loadItem = updateMedia(media);
         const entries = media?.Entries;

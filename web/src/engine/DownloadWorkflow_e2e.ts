@@ -121,6 +121,62 @@ it('follows a local image download from Downloading to Completed without resizin
     expect(result.completed).toContain(written);
 });
 
+it('checks an existing image folder before fetching and only overwrites it after confirmation', { timeout: 20_000 }, async () => {
+    const fixture = new FrontendFixture();
+    await fixture.Reset('classic', '#tasksstatus');
+    const page = await fixture.GetPage();
+    const result = await page.evaluate(async () => {
+        const app = window.HakuNeko;
+        const manager = app.DownloadManager;
+        const site = app.PluginController.WebsitePlugins.find(item => item.Identifier === 'magcomi') as MangaPlugin;
+        const root = await navigator.storage.getDirectory();
+        const id = crypto.randomUUID();
+        const dir = await root.getDirectoryHandle(id, { create: true });
+        const settings = app.SettingsManager.OpenScope();
+        const directory = settings.Get<Directory>('media-directory');
+        const format = settings.Get<Choice>('manga-export-format');
+        const original = { directory: directory.Value, format: format.Value, confirm: window.confirm };
+        const chapter = site.CreateEntry(id, 'Series').CreateEntry('chapter', 'Chapter');
+        try {
+            directory.Value = dir;
+            format.Value = 'image/*';
+            const series = await dir.getDirectoryHandle('Series', { create: true });
+            const folder = await series.getDirectoryHandle('Chapter', { create: true });
+            const file = await folder.getFileHandle('1.png', { create: true });
+            const stream = await file.createWritable();
+            const canvas = document.createElement('canvas');
+            const image = () => new Promise<Blob>(resolve => canvas.toBlob(resolve));
+            await stream.write(await image());
+            await stream.close();
+            canvas.width = 77;
+            let requests = 0;
+            let prompts = 0;
+            Object.defineProperty(chapter, 'Entries', { value: { Value: [{ Link: 'local', Fetch: image }] } });
+            chapter.Update = async () => { requests++; };
+            window.confirm = () => ++prompts === 2;
+            await manager.CheckChapters([chapter], () => true);
+            const detected = !!chapter.DetectedPath.Value;
+            const batch = await manager.EnqueueWithOptions([chapter]);
+            await manager.Enqueue(chapter);
+            const cancelled = { requests, prompts };
+            await manager.Enqueue(chapter);
+            while (manager.HasActive(site.Identifier)) await new Promise(requestAnimationFrame);
+            const bitmap = await createImageBitmap(await file.getFile());
+            const width = bitmap.width;
+            bitmap.close();
+            return { detected, skipped: batch.skipped, cancelled, requests, prompts, width };
+        } finally {
+            window.confirm = original.confirm;
+            await manager.Dequeue(...manager.Queue.Value.filter(task => task.Media === chapter));
+            directory.Value = original.directory;
+            format.Value = original.format;
+            await root.removeEntry(id, { recursive: true });
+        }
+    });
+    expect(result).toEqual({ detected: true, skipped: { downloaded: 1 }, cancelled: { requests: 0, prompts: 1 },
+        requests: 1, prompts: 2, width: 77 });
+});
+
 it('keeps identical titles separate and restores the completed path outside This session', { timeout: 20_000 }, async () => {
     const fixture = new FrontendFixture();
     await fixture.Reset('classic', '#tasksstatus');
@@ -154,10 +210,9 @@ it('keeps identical titles separate and restores the completed path outside This
             const bitmap = await createImageBitmap(await (await dir.getFileHandle('1.png')).getFile());
             const width = bitmap.width;
             bitmap.close();
-            return { first: first.Status.Value, second: second.Status.Value, error: second.Errors.Value[0]?.message, width };
+            return { first: first.Status.Value, queuedConflict: !!second, result: manager.Policy.history[0].result, width };
         }, folder);
-        expect(conflict).toMatchObject({ first: 'completed', second: 'failed', width: 50 });
-        expect(conflict.error).toContain('Destination conflict');
+        expect(conflict).toMatchObject({ first: 'completed', queuedConflict: false, result: 'skipped: conflict', width: 50 });
         await page.reload();
         await page.waitForSelector('#tasksstatus');
         await page.evaluate(() => document.querySelector<HTMLElement>('#tasksstatus').click());

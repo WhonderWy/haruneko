@@ -20,6 +20,7 @@ import { LibraryBackup } from './LibraryBackup';
 import { InteractiveFileContentProvider } from './InteractiveFileContentProvider';
 import { Key } from './SettingsGlobal';
 import * as timers from './BackgroundTimers';
+import { defaultSchedule } from './UpdateSchedule';
 
 function storage() {
     const buckets = new Map<Store, Record<string, unknown>>();
@@ -732,15 +733,90 @@ describe('library safety', () => {
         const { manager, scheduler, db } = await fixture();
         const [item] = seriesWithTitles('book', ['特別更新']);
         const read = vi.fn(async () => new Blob(['image']));
-        const output = { kind: 'directory', name: item.Title, values: () => [{ name: '1.png', kind: 'file', getFile: read }] };
+        const output = { kind: 'directory', name: item.Title, values: () => [{ name: '1.png', kind: 'file', getFile: read }],
+            isSameEntry: async (other: unknown) => other === output };
         const reopen = vi.fn(async () => output);
-        const series = { kind: 'directory', name: 'Series', values: () => [output], getDirectoryHandle: reopen };
-        const root = { values: vi.fn(() => [series]), getDirectoryHandle: async () => series };
+        const series = { kind: 'directory', name: 'Series', values: () => [output], getDirectoryHandle: reopen,
+            getFileHandle: vi.fn(async (name: string) => ({ name, kind: 'file', getFile: read })) };
+        const root = { values: vi.fn(() => [series]), getDirectoryHandle: async () => series, queryPermission: async () => 'granted' };
         const directory = { EnsureAccess: vi.fn(), Value: root };
-        const settings = { OpenScope: () => ({ Get: (key: string) => key === Key.MediaDirectory ? directory : { Value: false } }) } as unknown as SettingsManager;
+        const format = { Value: 'image/*' };
+        const settings = { OpenScope: () => ({ Get: (key: string) => key === Key.MediaDirectory ? directory
+            : key === Key.MangaExportFormat ? format : { Value: false } }) } as unknown as SettingsManager;
         const scanner = new DownloadDirectoryScanner(db, settings, scheduler, manager.Policy);
-        return { item, db, scanner, scheduler, root, reopen, read };
+        manager.Scanner = scanner;
+        return { item, db, scanner, scheduler, root, reopen, read, manager, format, series, output };
     }
+
+    it('finds image folders on selection without a scan and clears stale state when removed', async () => {
+        const { manager, item, scheduler, root, reopen, scanner } = await mount();
+        await manager.CheckChapters([item], () => true);
+        expect(root.values).not.toHaveBeenCalled();
+        expect(item.DetectedPath.Value).toEqual(scanner.Path(item));
+        expect(scheduler.IsDownloaded(downloadKey(item))).toBe(true);
+        reopen.mockRejectedValue(new DOMException('missing', 'NotFoundError'));
+        expect((await manager.EnqueueWithOptions([item])).accepted).toBe(1);
+        expect(item.DetectedPath.Value).toBeNull();
+        expect(scheduler.IsDownloaded(downloadKey(item))).toBe(false);
+        expect(scanner.repairs).toEqual([]);
+    });
+
+    it('rejects empty folders and zero-byte pages', async () => {
+        const { item, scanner, output, read, series } = await mount();
+        read.mockResolvedValue(new Blob());
+        expect((await scanner.Check(item)).state).toBe('incomplete');
+        output.values = () => [];
+        expect((await scanner.Check(item)).state).toBe('incomplete');
+        await scanner.BeginExport(item, scanner.Path(item), series as unknown as FileSystemDirectoryHandle);
+    });
+
+    it('does not count a recorded archive as an image folder', async () => {
+        const { scanner, item, scheduler, db, reopen } = await mount();
+        const key = downloadKey(item);
+        await scheduler.MarkDownloaded(key, 'Series/old.cbz');
+        await db.SavePersistent({ handle: { kind: 'file', name: 'old.cbz' }, count: 5 }, Store.Downloads, 'output:' + key);
+        reopen.mockRejectedValueOnce(new DOMException('missing', 'NotFoundError'));
+        expect((await scanner.Check(item)).state).toBe('incomplete');
+        expect(scheduler.IsDownloaded(key)).toBe(false);
+        expect((await scanner.Check(item)).state).toBe('stored');
+    });
+
+    it.each([['application/pdf', '.pdf'], ['application/x-cbz', '.cbz'], ['application/epub+zip', '.epub']])(
+        'checks the configured %s file independently of an existing image directory', async (type, extension) => {
+            const { item, scanner, format, series, scheduler, db } = await mount();
+            await db.SavePersistent({ handle: { kind: 'directory', name: item.Title }, count: 1 }, Store.Downloads, 'output:' + downloadKey(item));
+            expect((await scanner.Check(item)).state).toBe('stored');
+            format.Value = type;
+            series.getFileHandle.mockRejectedValueOnce(new DOMException('missing', 'NotFoundError'));
+            expect((await scanner.Check(item)).state).toBe('incomplete');
+            expect(scheduler.IsDownloaded(downloadKey(item))).toBe(false);
+            expect((await scanner.Check(item)).state).toBe('stored');
+            expect(series.getFileHandle).toHaveBeenCalledWith(item.Title + extension);
+        });
+
+    it('logs a single-entry batch skip and only allows a confirmed individual overwrite', async () => {
+        const { item, manager, scanner, output, series } = await mount();
+        vi.spyOn(manager, 'Process').mockImplementation(() => {});
+        const confirm = manager.ConfirmDownload = vi.fn(() => false);
+        expect((await manager.EnqueueWithOptions([item])).skipped).toEqual({ downloaded: 1 });
+        expect(confirm).not.toHaveBeenCalled();
+        expect(manager.Policy.history[0].result).toBe('skipped: downloaded');
+        await manager.Enqueue(item);
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(manager.Queue.Value).toHaveLength(0);
+        confirm.mockReturnValue(true);
+        await manager.Enqueue(item);
+        expect(manager.Queue.Value[0].ApprovedOutput).toBe(output);
+        item.ApprovedOutput = manager.Queue.Value[0].ApprovedOutput;
+        await scanner.BeginExport(item, scanner.Path(item), series as unknown as FileSystemDirectoryHandle);
+    });
+
+    it('lists only existing series directories, deduplicating repeated entries', async () => {
+        const { scanner, item } = await mount();
+        const absent = new Manga(null, plugin, 'missing', 'Missing');
+        expect(await scanner.ExistingSeriesFolders([absent, item.Parent, item.Parent])).toEqual([['Series']]);
+        expect(await scanner.ExistingSeriesFolders([absent])).toEqual([]);
+    });
 
     it('blocks a second chapter ID at the same destination during inspection and manual export', async () => {
         const { item, scanner, scheduler, db } = await mount();
@@ -838,6 +914,91 @@ describe('Download ALL series', () => {
         };
         return { auto, bookmark, bookmarks, scanner, add };
     }
+
+    it('persists a scan-only request and runs only the deferred bookmark after restart', async () => {
+        vi.stubGlobal('window', new EventTarget());
+        vi.stubGlobal('document', new EventTarget());
+        vi.spyOn(timers, 'SetTimeout').mockResolvedValue(1);
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-01-02T07:00Z'));
+        const { manager, db } = await fixture();
+        const { auto, bookmark, add } = scanFixture(manager, [chapter('1')]);
+        const other = add(otherChapter('site', 'other'));
+        manager.Policy.Site('site').update = { ...defaultSchedule, time: '18:00' };
+        manager.Policy.series[other.StorageKey] = { update: defaultSchedule };
+        expect(await auto.Run('check')).toMatchObject({ checked: 1, accepted: 0 });
+        expect(other.Update).toHaveBeenCalledOnce();
+        expect(bookmark.Update).not.toHaveBeenCalled();
+        expect(manager.Policy.deferred[bookmark.StorageKey]).toMatchObject({ at: Date.parse('2026-01-02T09:00Z'), mode: 'check' });
+        const restored = (await fixture(db)).manager;
+        const next = scanFixture(restored, [chapter('1')]);
+        const untouched = next.add(otherChapter('site', 'other'));
+        vi.setSystemTime(new Date('2026-01-03T08:00Z'));
+        next.auto.RestoreDeferred();
+        await vi.waitFor(() => expect(next.auto.Report.Value?.finished).toBeTruthy());
+        expect(next.bookmark.Update).toHaveBeenCalledOnce();
+        expect(untouched.Update).not.toHaveBeenCalled();
+        expect(next.scanner.Directory.EnsureAccess).not.toHaveBeenCalled();
+        expect(restored.Queue.Value).toHaveLength(0);
+        expect(restored.Policy.deferred).toEqual({});
+    });
+
+    it('deduplicates scheduled scans, supports Run now and persists cancellation', async () => {
+        vi.spyOn(timers, 'SetTimeout').mockResolvedValue(1);
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-01-02T07:00Z'));
+        const { manager, db } = await fixture();
+        const { auto, bookmark, scanner } = scanFixture(manager, [chapter('1')]);
+        manager.Policy.Site('site').update = { ...defaultSchedule, time: '18:00' };
+        await auto.Run('automatic');
+        expect(manager.Policy.deferred[bookmark.StorageKey].mode).toBe('automatic');
+        await auto.Run('check');
+        await auto.Run('check');
+        expect(Object.keys(manager.Policy.deferred)).toEqual([bookmark.StorageKey]);
+        expect(await auto.RunNow(bookmark.StorageKey)).toMatchObject({ checked: 1, accepted: 0 });
+        expect(bookmark.Update).toHaveBeenCalledOnce();
+        await auto.Run('all');
+        expect(scanner.Scan).not.toHaveBeenCalled();
+        expect(manager.Policy.deferred[bookmark.StorageKey].mode).toBe('all');
+        await auto.CancelDeferred(bookmark.StorageKey);
+        expect((await fixture(db)).manager.Policy.deferred).toEqual({});
+    });
+
+    it('wakes at the release time and retries a deferred download after folder access returns', async () => {
+        const timer = vi.spyOn(timers, 'SetTimeout').mockResolvedValue(1);
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-01-02T08:59Z'));
+        const { manager } = await fixture();
+        manager.Policy.storagePause = 'test';
+        const { auto, scanner, bookmark } = scanFixture(manager, [chapter('1')]);
+        manager.Policy.Site('site').update = { ...defaultSchedule, time: '18:00' };
+        await auto.Run('all');
+        expect(timer.mock.calls.at(-1)[1]).toBeGreaterThan(59000);
+        expect(timer.mock.calls.at(-1)[1]).toBeLessThanOrEqual(60000);
+        expect(bookmark.Update).not.toHaveBeenCalled();
+        vi.setSystemTime(new Date('2026-01-02T09:00Z'));
+        scanner.Directory.EnsureAccess.mockRejectedValueOnce(new Error('folder unavailable'));
+        timer.mock.calls.at(-1)[0]();
+        await vi.waitFor(() => expect(auto.Busy).toBe(false));
+        expect(manager.Policy.deferred[bookmark.StorageKey]).toBeDefined();
+        expect(auto.Report.Value.error).toContain('folder unavailable');
+        vi.setSystemTime(new Date('2026-01-02T09:01:01Z'));
+        timer.mock.calls.at(-1)[0]();
+        await vi.waitFor(() => expect(auto.Busy).toBe(false));
+        expect(bookmark.Update).toHaveBeenCalledOnce();
+        expect(manager.Queue.Value).toHaveLength(1);
+        expect(manager.Policy.deferred).toEqual({});
+    });
+
+    it('counts missing chapters during sync without enqueuing or requesting folder permission', async () => {
+        const { manager } = await fixture();
+        const { auto, scanner } = scanFixture(manager, [chapter('1'), chapter('2')]);
+        Object.assign(scanner.Directory, { Value: { queryPermission: async () => 'granted' } });
+        Object.assign(scanner, { Check: async (item: Chapter) => ({ state: item.Identifier === '1' ? 'stored' : 'missing' }) });
+        expect(await auto.Run('check')).toMatchObject({ found: 1, accepted: 0 });
+        expect(scanner.Directory.EnsureAccess).not.toHaveBeenCalled();
+        expect(manager.Queue.Value).toHaveLength(0);
+    });
 
     it('scans five sites and downloads from five others without borrowing idle slots', async () => {
         const { manager } = await fixture();

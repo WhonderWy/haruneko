@@ -12,10 +12,12 @@ import { Key } from './SettingsGlobal';
 import type { Numeric, SettingsManager } from './SettingsManager';
 import { SetTimeout } from './BackgroundTimers';
 import type { DownloadScheduler } from './DownloadScheduler';
+import type { DownloadDirectoryScanner } from './DownloadDirectoryScanner';
 import type { ProxyManager } from './ProxyManager';
 import type { PluginController } from './PluginController';
 
 type Media = StoreableMediaContainer<MediaItem>;
+type DownloadCheck = { reason?: string; approved?: FileSystemHandle };
 type SavedTask = {
     site: string; series: string; title: string; id: string; chapter: string;
     paused: boolean; manual: boolean; error?: string;
@@ -65,6 +67,8 @@ export class DownloadManager {
     public FreeBytes?: number;
     public CheckSpace?: () => Promise<number>;
     public AfterDownload?: (chapter: Chapter) => Promise<string>;
+    public Scanner?: DownloadDirectoryScanner;
+    public ConfirmDownload?: (chapter: Chapter) => boolean;
 
     constructor(private storage: StorageController, private settings?: SettingsManager, private proxy?: ProxyManager) {
         this.Policy = new DownloadPolicy(storage);
@@ -330,6 +334,37 @@ export class DownloadManager {
         if (signature) this.inferred.delete(`${chapter.Parent.Parent.Identifier}::${signature}`);
     }
 
+    // Limit concurrent disk reads and stop scheduling them when selection changes.
+    public async CheckChapters(entries: readonly Chapter[], current: () => boolean) {
+        const scanner = this.Scanner;
+        const root = scanner?.Directory.Value;
+        if (!entries.length || !root || await root.queryPermission({ mode: 'read' }) !== 'granted') return;
+        const pending = entries.values();
+        const worker = async () => {
+            while (current() && root === scanner.Directory.Value) {
+                const next = pending.next();
+                if (next.done) return;
+                await scanner.Check(next.value);
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(entries.length, 4) }, worker));
+    }
+
+    private async CheckDownload(chapter: Chapter, interactive: boolean): Promise<DownloadCheck> {
+        const { state, handle } = await this.Scanner.Check(chapter);
+        let reason: string;
+        if (state === 'stored' || state === 'moved') {
+            if (interactive && this.ConfirmDownload?.(chapter)) return { approved: handle };
+            reason = 'downloaded';
+        } else if (state === 'unverified' || state === 'conflict') {
+            reason = state;
+            this.Policy.warning = `Cannot verify download destination: ${chapter.Parent.Title} · ${chapter.Title} (${state})`;
+        }
+        if (reason) void this.Policy.Log({ site: chapter.Parent.Parent.Identifier, series: chapter.Parent.Title,
+            chapter: chapter.Title, result: `skipped: ${reason}`, url: chapterPageUrl(chapter) });
+        return { reason };
+    }
+
     // A refresh creates new Chapter instances. Pending tasks (including
     // restored ones) must also see badges and access changes from this list.
     public async RefreshChapters(entries: readonly Chapter[]) {
@@ -355,7 +390,7 @@ export class DownloadManager {
 
     public async EnqueueWithOptions(containers: Media[], options: {
         manualOverride?: boolean; prioritize?: boolean; recovered?: boolean; entries?: readonly Chapter[]; probeKey?: string;
-        pincer?: boolean; claim?: (chapter: Chapter) => boolean;
+        pincer?: boolean; claim?: (chapter: Chapter) => boolean; inspected?: boolean;
         onSkip?: (media: Media, reason: string) => void;
     } = {}): Promise<QueueResult> {
         const version = this.pauseVersion;
@@ -364,7 +399,14 @@ export class DownloadManager {
         const manual = options.manualOverride ?? false;
         const prioritize = manual || options.prioritize;
         const front = new Set<DownloadTask>();
-        if (prioritize) this.ResumeRequested(version);
+        // Finish asynchronous checks before taking the queue snapshot: other
+        // requests can enqueue or remove tasks while the filesystem responds.
+        const checks = new Map<Chapter, DownloadCheck>();
+        if (this.Scanner && !options.inspected) {
+            for (const media of containers) {
+                if (media instanceof Chapter) checks.set(media, await this.CheckDownload(media, manual && containers.length === 1));
+            }
+        }
         const result: QueueResult = { accepted: 0, skipped: {} };
         const tasks = this.queue.Value.slice();
         const byKey = new Map(tasks.map(task => [downloadKey(task.Media), task]));
@@ -378,8 +420,10 @@ export class DownloadManager {
             const restricted = !manual && media instanceof Chapter && this.Restriction(media);
             const recovery = !manual && media instanceof Chapter && media.Access === 'viewable'
                 && (failure?.retry || options.recovered && this.Recovered(key) || options.probeKey === key && this.ProbeCandidate(key));
+            const check = media instanceof Chapter ? checks.get(media) : undefined;
             let reason: string;
-            if (existing && (this.active.has(task) || ![Status.Failed, Status.Completed].includes(task.Status.Value))) reason = 'in queue';
+            if (check?.reason) reason = check.reason;
+            else if (existing && (this.active.has(task) || ![Status.Failed, Status.Completed].includes(task.Status.Value))) reason = 'in queue';
             else if (!manual && this.Policy.Blocked(site, media instanceof Chapter ? 'media' : 'list')) reason = this.Policy.Status(site);
             else if (restricted) reason = restricted;
             else if (!manual && failure?.hold) reason = failure.hold;
@@ -412,6 +456,7 @@ export class DownloadManager {
             if (prioritize) front.add(byKey.get(key));
             if (media instanceof Chapter) {
                 const admitted = byKey.get(key);
+                admitted.ApprovedOutput = check?.approved;
                 admitted.Recovery = !!recovery;
                 admitted.Assessment = undefined;
                 if (!groups.has(media.Parent)) groups.set(media.Parent, []);
@@ -420,6 +465,7 @@ export class DownloadManager {
             result.accepted++;
         }
         if (result.accepted || front.size) {
+            if (prioritize) this.ResumeRequested(version);
             for (const [parent, group] of groups) {
                 const entries = options.entries ?? parent.Entries.Value;
                 const assessment = assess(entries, new Set(group.map(t => t.Media.Identifier)), chapter => !!this.Restriction(chapter));
@@ -501,6 +547,11 @@ export class DownloadManager {
             if (action === 'retry' && target.Status.Value === Status.Failed) {
                 if (!task && target.Media instanceof Chapter && (this.Restriction(target.Media)
                     || this.Schedule(downloadKey(target.Media))?.failure?.hold)) continue;
+                if (target.Media instanceof Chapter && this.Scanner) {
+                    const check = await this.CheckDownload(target.Media, !!task);
+                    if (check.reason) continue;
+                    target.ApprovedOutput = check.approved;
+                }
                 target.Manual = !!task;
                 target.Assessment = undefined;
                 target.Recovery = false;
@@ -624,7 +675,14 @@ export class DownloadManager {
                 if (this.FreeBytes < this.Policy.settings.reserve * 1048576) throw new Error('Disk full: minimum free space reached');
             }
             if (this.queue.Value.includes(task) && task.Status.Value === Status.Queued
-                && !this.Policy.settings.paused && !this.Policy.sites[site]?.paused) await task.Run();
+                && !this.Policy.settings.paused && !this.Policy.sites[site]?.paused) {
+                if (task.Media instanceof Chapter) task.Media.ApprovedOutput = task.ApprovedOutput;
+                try { await task.Run(); }
+                finally {
+                    if (task.Media instanceof Chapter) task.Media.ApprovedOutput = undefined;
+                    task.ApprovedOutput = undefined;
+                }
+            }
         } catch (error) {
             task.Fail(error instanceof Error ? error : new Error(String(error)));
         }
