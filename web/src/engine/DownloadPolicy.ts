@@ -77,7 +77,18 @@ type Health = {
     firstSeries?: string; multiple?: boolean; suspendedAt?: number; recovered?: number;
 };
 type Channel = 'list' | 'media';
+export type ChapterWait = { mode: 'flat' | 'random' | 'progressive'; min: number; max: number };
+export const defaultChapterWait: ChapterWait = { mode: 'random', min: 200, max: 500 };
+export const maxChapterWait = 2147483647; // Maximum browser timeout in milliseconds.
+
+export function chapterDelay({ mode, min, max } = defaultChapterWait, previous?: number) {
+    if (mode === 'flat') return min;
+    if (mode === 'random') return min + Math.floor(Math.random() * (max - min + 1));
+    return previous === undefined ? min : Math.min(max, Math.max(min, 1, previous * 2));
+}
+
 export type WebsitePolicy = {
+    chapterWait?: ChapterWait;
     update?: UpdateSchedule;
     indicators?: IndicatorRules;
     manual?: boolean; paused?: boolean; cooldown?: number; parallel?: number; sequential?: boolean;

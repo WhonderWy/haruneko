@@ -5,7 +5,7 @@ import { assess, failureRecord, recordOutcome, reviewFailure } from './DownloadR
 import { DownloadManager, downloadKey, pincerOrder } from './DownloadManager';
 import { chapterDisplay, indicator, inspectIndicators, pageUrl, rowSignature, validRules } from './ChapterIndicators';
 import { DownloadPages, validateImage } from './DownloadPages';
-import { chapterNumber, classify, Day, defaults, DownloadPolicy, inWindow, retryTime } from './DownloadPolicy';
+import { chapterDelay, chapterNumber, classify, Day, defaults, DownloadPolicy, inWindow, retryTime } from './DownloadPolicy';
 import { DownloadScheduler } from './DownloadScheduler';
 import { DownloadTask, Status } from './DownloadTask';
 import { verifyArchive } from './exporters/VerifiedOutput';
@@ -76,6 +76,43 @@ afterEach(() => {
 });
 
 describe('download policies', () => {
+    it('defaults to random waits of 200–500 ms inclusive and supports fixed and custom ranges', () => {
+        vi.spyOn(Math, 'random').mockReturnValueOnce(0).mockReturnValueOnce(0.99999).mockReturnValueOnce(0.5);
+        expect(chapterDelay()).toBe(200);
+        expect(chapterDelay()).toBe(500);
+        expect(chapterDelay({ mode: 'random', min: 10, max: 30 })).toBe(20);
+        expect(chapterDelay({ mode: 'flat', min: 25, max: 50 }, 25)).toBe(25);
+        expect(chapterDelay({ mode: 'flat', min: 0, max: 50 })).toBe(0);
+    });
+
+    it('paces only the same website, doubles up to the cap and resets after draining', async () => {
+        const { manager, db } = await fixture();
+        const wait = { mode: 'progressive', min: 100, max: 250 } as const;
+        manager.Policy.Site('site').chapterWait = wait;
+        await manager.Policy.Save();
+        expect((await fixture(db)).manager.Policy.Site('site').chapterWait).toEqual(wait);
+        vi.useFakeTimers();
+        vi.spyOn(timers, 'SetTimeout').mockImplementation(async (callback, ms) => {
+            setTimeout(callback, ms);
+            return 1;
+        });
+        const started: number[] = [];
+        const start = Date.now();
+        vi.spyOn(DownloadTask.prototype, 'Run').mockImplementation(async function(this: DownloadTask) {
+            started.push(Date.now() - start);
+            Reflect.set(this.Status, 'Value', Status.Completed);
+        });
+        await manager.EnqueueWithOptions([...['a', 'b', 'c', 'd', 'e'].map(chapter), otherChapter('other', 'f')]);
+        await manager.Control('resume');
+        await vi.advanceTimersByTimeAsync(99);
+        expect(started).toEqual([0, 0]);
+        await vi.advanceTimersByTimeAsync(701);
+        expect(started).toEqual([0, 0, 100, 300, 550, 800]);
+        await manager.EnqueueWithOptions(['g', 'h'].map(chapter));
+        await vi.advanceTimersByTimeAsync(100);
+        expect(started.slice(-2)).toEqual([800, 900]);
+    });
+
     it('parses Japanese chapters, full-width digits and decimal episodes', () => {
         expect(chapterNumber('第1話「まず名前から」')).toBe(1);
         expect(chapterNumber('第５１話「いなくならない②」')).toBe(51);
@@ -1077,6 +1114,7 @@ describe('Download ALL series', () => {
 
     it('finishes active jobs on the same site, scans, then starts manual, existing and new jobs in order', async () => {
         const { manager } = await fixture();
+        manager.Policy.Site('site').chapterWait = { mode: 'flat', min: 0, max: 0 };
         manager.Policy.settings.parallel = manager.Policy.Site('site').parallel = 2;
         const first = Promise.withResolvers<void>();
         const second = Promise.withResolvers<void>();
@@ -1111,6 +1149,7 @@ describe('Download ALL series', () => {
 
     it('starts new and existing downloads while another website is still scanning', async () => {
         const { manager } = await fixture();
+        manager.Policy.Site('site').chapterWait = { mode: 'flat', min: 0, max: 0 };
         const { auto, bookmark, add } = scanFixture(manager, [chapter('slow')]);
         const slow = Promise.withResolvers<void>();
         bookmark.Update.mockReturnValue(slow.promise);

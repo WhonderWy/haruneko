@@ -2,7 +2,7 @@ import { DownloadTask, Status } from './DownloadTask';
 import { chapterPageUrl, indicator, rowSignature, type ChapterRow, matchRow } from './ChapterIndicators';
 import { DownloadPages } from './DownloadPages';
 import { FilesystemLog } from './exporters/FilesystemLog';
-import { classify, Day, DownloadPolicy, inWindow, seriesKey } from './DownloadPolicy';
+import { chapterDelay, classify, Day, defaultChapterWait, DownloadPolicy, inWindow, seriesKey, type ChapterWait } from './DownloadPolicy';
 import { assess, failureRecord, isRestricted, recordOutcome, type Assessment, type Failure } from './DownloadRecovery';
 import { ObservableArray, type IObservable } from './Observable';
 import { Chapter, type ChapterAccess, MangaPlugin } from './providers/MangaPlugin';
@@ -53,6 +53,7 @@ export class DownloadManager {
     private readonly promoted = new WeakSet<DownloadTask>();
     private pauseVersion = 0;
     private readonly paceUntil = new Map<string, number>();
+    private readonly chapterWaits = new Map<string, { until: number; delay: number; config: ChapterWait; scheduled: boolean }>();
     private readonly clearing = new Set<string>();
     private readonly pausedByUser = new Set<DownloadTask>();
     private failedDownloads: Record<string, number> = {};
@@ -497,6 +498,7 @@ export class DownloadManager {
     public async Dequeue(...tasks: DownloadTask[]) {
         const removed = new Set(tasks);
         this.queue.Value = this.queue.Value.filter(task => !removed.has(task));
+        for (const id of new Set(tasks.map(task => this.Site(task)))) this.ResetWaitIfIdle(id);
         const cleanup = tasks.filter(task => task.Pages && !this.active.has(task) && task.Status.Value !== Status.Completed);
         for (const task of cleanup) this.clearing.add(downloadKey(task.Media));
         for (const task of tasks) {
@@ -563,11 +565,41 @@ export class DownloadManager {
         this.Process();
     }
 
+    private ResetWaitIfIdle(id: string) {
+        if (this.chapterWaits.has(id) && !this.HasActive(id) && !this.queue.Value.some(item =>
+            (item.Status.Value === Status.Queued || item.Status.Value === Status.Paused) && this.Site(item) === id)) {
+            this.chapterWaits.delete(id);
+        }
+    }
+
+    private WaitAfterChapter(task: DownloadTask) {
+        if (task.Status.Value === Status.Paused) return;
+        const id = this.Site(task);
+        const config = this.Policy.sites[id]?.chapterWait ?? defaultChapterWait;
+        const previous = this.chapterWaits.get(id);
+        const delay = chapterDelay(config, previous?.config === config ? previous.delay : undefined);
+        const until = Math.max(previous?.until ?? 0, Date.now() + delay);
+        this.chapterWaits.set(id, { until, delay, config, scheduled: false });
+    }
+
     private Eligible(task: DownloadTask) {
         const id = this.Site(task);
         const site = this.Policy.sites[id];
         if (task.Status.Value !== Status.Queued || this.scan?.sites.has(id) || site?.paused || site?.limitedUntil > Date.now()) return false;
         if (this.clearing.has(downloadKey(task.Media))) return false;
+        const wait = this.chapterWaits.get(id);
+        if (wait && wait.config !== (site?.chapterWait ?? defaultChapterWait)) this.chapterWaits.delete(id);
+        else if (wait && task.Media instanceof Chapter) {
+            const remaining = wait.until - Date.now();
+            if (remaining > 0) {
+                // The normal two-second queue poll is too coarse for short waits.
+                if (!wait.scheduled) {
+                    wait.scheduled = true;
+                    void SetTimeout(() => { wait.scheduled = false; this.Process(); }, remaining);
+                }
+                return false;
+            }
+        }
         const { start, end } = this.Policy.settings;
         if (!task.Manual && (!this.Policy.CanStart(id, 'media') || !inWindow(new Date().getHours(), start, end))) return false;
         if (this.Policy.Status(id) === 'testing' && !this.Policy.CanStart(id, 'media')) return false;
@@ -656,6 +688,7 @@ export class DownloadManager {
                 operation.finish();
                 if (task.Recovery) this.paceUntil.set(id, Date.now() + 1000);
                 this.active.delete(task);
+                this.ResetWaitIfIdle(id);
                 this.Process();
             });
         }
@@ -679,7 +712,10 @@ export class DownloadManager {
                 if (task.Media instanceof Chapter) task.Media.ApprovedOutput = task.ApprovedOutput;
                 try { await task.Run(); }
                 finally {
-                    if (task.Media instanceof Chapter) task.Media.ApprovedOutput = undefined;
+                    if (task.Media instanceof Chapter) {
+                        task.Media.ApprovedOutput = undefined;
+                        this.WaitAfterChapter(task);
+                    }
                     task.ApprovedOutput = undefined;
                 }
             }

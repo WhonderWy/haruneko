@@ -1,6 +1,6 @@
 <script lang="ts">
     import { ComboBox } from 'carbon-components-svelte';
-    import type { WebsitePolicy } from '../../../engine/DownloadPolicy';
+    import { defaultChapterWait, maxChapterWait, type ChapterWait, type WebsitePolicy } from '../../../engine/DownloadPolicy';
     import DownloadPages from './DownloadPages.svelte';
     import UpdateScheduleEditor from './UpdateScheduleEditor.svelte';
 
@@ -45,7 +45,7 @@
             const until = Math.max(site.limitedUntil || 0, site.list?.until || 0, site.media?.until || 0);
             const next = site.manual || site.paused ? 'Manual' : until > now ? `Eligible ${format(until)}`
                 : status.includes('Testing') ? 'Next eligible check' : status.includes('Degraded') ? 'Monitoring' : '—';
-            results.push({ id, title, site: { ...site }, status, reasons, next, until, revision });
+            results.push({ id, title, site: { ...site }, wait: site.chapterWait ?? defaultChapterWait, status, reasons, next, until, revision });
         }
         return results.sort((a, b) => {
             const order = sort === 1 ? states.indexOf(a.status[0]) - states.indexOf(b.status[0])
@@ -101,7 +101,7 @@
             </tr></thead>
             <tbody>
                 {#each rows.slice(page * 25, (page + 1) * 25) as row (row.id)}
-                    {@const { id, title, status, site } = row}
+                    {@const { id, title, status, site, wait } = row}
                     <tr data-site={id}>
                         <th scope="row">{title}<small>{id}</small></th>
                         <td>{#each status as state}<span class="badge" data-status={state}>{state}</span>{/each}</td>
@@ -130,6 +130,35 @@
                                 policy.Site(id).update = update;
                                 HakuNeko.AutoDownloadScheduler.Reschedule();
                             }} />
+                            <div class="tools chapter-wait">
+                                <label>Wait between chapters (ms)
+                                    <select value={wait.mode} onchange={e => save(id, { chapterWait: { ...wait, mode: e.currentTarget.value as ChapterWait['mode'] } })}>
+                                        <option value="flat">Flat</option>
+                                        <option value="random">Random</option>
+                                        <option value="progressive">Progressive</option>
+                                    </select>
+                                </label>
+                                <label>{wait.mode === 'flat' ? 'Delay (ms)' : 'Minimum (ms)'}
+                                    <input type="number" min="0" max={wait.mode === 'flat' ? maxChapterWait : wait.max} required value={wait.min}
+                                        onchange={e => {
+                                            const min = e.currentTarget.valueAsNumber;
+                                            if (e.currentTarget.reportValidity()) save(id, { chapterWait: { ...wait, min, max: Math.max(min, wait.max) } });
+                                            else e.currentTarget.valueAsNumber = wait.min;
+                                        }} />
+                                </label>
+                                {#if wait.mode !== 'flat'}
+                                    <label>Maximum (ms)
+                                        <input type="number" min={wait.min} max={maxChapterWait} required value={wait.max}
+                                            onchange={e => {
+                                                if (e.currentTarget.reportValidity()) save(id, { chapterWait: { ...wait, max: e.currentTarget.valueAsNumber } });
+                                                else e.currentTarget.valueAsNumber = wait.max;
+                                            }} />
+                                    </label>
+                                {/if}
+                            </div>
+                            {#if wait.mode === 'progressive'}
+                                <small>The wait doubles after each chapter up to the maximum and resets when this website’s queue empties.</small>
+                            {/if}
                             <div class="tools">
                                 <label title="Concurrent chapters for this site — fewer parallel requests keep slow sites from collapsing.">Concurrent chapters<input type="number" min="1" max="8" required value={site.parallel || 1}
                                     onchange={e => e.currentTarget.reportValidity() && save(id, { parallel: e.currentTarget.valueAsNumber })} /></label>
@@ -164,8 +193,9 @@
 <style>
     .tools { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; margin-block: .75rem; }
     .tools label { flex: 1 1 11rem; }
-    input:not([type=checkbox]) { display: block; width: 100%; margin-top: .35rem; }
-    button, input { color: inherit; border: 1px solid var(--cds-border-strong, #888); padding: .4rem; background: var(--cds-layer, #333); }
+    .chapter-wait { flex-wrap: nowrap; }
+    select, input:not([type=checkbox]) { display: block; width: 100%; margin-top: .35rem; }
+    select, button, input { color: inherit; border: 1px solid var(--cds-border-strong, #888); padding: .4rem; background: var(--cds-layer, #333); }
     button { margin: .125rem; height: 2.25rem; padding: 0 .75rem; display: inline-flex; align-items: center; justify-content: center; gap: .4rem; }
     button:hover { background: var(--cds-layer-hover, #555); }
     .table { overflow-x: auto; }
