@@ -166,6 +166,7 @@
 {/if}
 
 <style>
+    .detail { container-type: inline-size; }
     .tools { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; margin-block: .75rem; }
     .tools label { flex: 1 1 11rem; }
     input:not([type=checkbox]) { display: block; width: 100%; margin-top: .35rem; }

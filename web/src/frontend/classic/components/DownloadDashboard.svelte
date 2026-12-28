@@ -110,6 +110,7 @@
     const controls = [
         ['parallel', 'Concurrent downloads', 1, 8], ['scans', 'Concurrent scans', 1, 8],
         ['writes', 'Concurrent filesystem writes', 1, 8],
+        ['chapterWait'],
         ['kib', 'Bandwidth (KiB/s, 0 unlimited)', 0, 1000000],
         ['reserve', 'Free space reserve (MiB)', 0, 10000000], ['start', 'Batch start hour', 0, 23],
         ['end', 'Batch end hour (same = all day)', 0, 23], ['threshold', 'Failures before suspension', 1, 100],
@@ -336,7 +337,7 @@
         </div>
     </div>
 {:else if tab === 'Settings'}
-        <div class="fieldgrid">
+        <div class="fieldgrid settings">
             <div class="checkrow">
                 <label class="checkitem" title="Automatic chapter-list checks — new chapters are found without manual refreshes, per the automatic-check requirement.">Check bookmarks automatically <input type="checkbox" checked={settings.automatic} onchange={e => enabled.Value = e.currentTarget.checked} /></label>
                 <label class="checkitem" title="Automatic download of unviewed chapters — keeps the library current without manual queueing.">Download new unviewed chapters automatically <input type="checkbox" checked={settings.downloads} onchange={e => {
@@ -344,19 +345,20 @@
                     save();
                 }} /></label>
             </div>
-            <div class="span2">
-                <ChapterWaitEditor wait={settings.chapterWait} save={wait => {
-                    policy.settings.chapterWait = wait;
-                    save();
-                }} />
-            </div>
             {#each controls as [key, label, min, max]}
-                <label class="field" title={controlTitles[key]}><span>{label}</span><input class="narrow" type="number" {min} {max} required value={settings[key]} onchange={e => {
-                    if (e.currentTarget.reportValidity()) {
-                        policy.settings[key] = e.currentTarget.valueAsNumber;
+                {#if key === 'chapterWait'}
+                    <ChapterWaitEditor wait={settings.chapterWait} save={wait => {
+                        policy.settings.chapterWait = wait;
                         save();
-                    }
-                }} /></label>
+                    }} />
+                {:else}
+                    <label class="field" title={controlTitles[key]}><span>{label}</span><input class="narrow" type="number" {min} {max} required value={settings[key]} onchange={e => {
+                        if (e.currentTarget.reportValidity()) {
+                            policy.settings[key] = e.currentTarget.valueAsNumber;
+                            save();
+                        }
+                    }} /></label>
+                {/if}
             {/each}
             <label class="field" title="Post-download command (must match HARUNEKO_POST_DOWNLOAD) — runs after each completed download so external tools stay in sync."><span>Post Command (must match HARUNEKO_POST_DOWNLOAD)</span><input value={settings.command} onchange={e => command.Value = e.currentTarget.value.trim()} /></label>
         </div>
@@ -508,6 +510,7 @@
     .vpanel { min-width: 0; }
     .fieldgrid { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); gap: .5rem 1rem; align-items: center; margin-block: .6rem; }
     .fieldgrid .field { display: contents; }
+    .settings { container-type: inline-size; }
     .fieldgrid .field > span { line-height: 1.3; }
     .checkrow { grid-column: 1 / -1; display: flex; gap: 2rem; flex-wrap: wrap; }
     .checkitem { flex: 1 1 16rem; display: flex; align-items: center; justify-content: space-between; gap: .75rem; line-height: 1.3; }
